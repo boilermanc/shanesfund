@@ -62,7 +62,7 @@ The browser and server use the same number and prize rules in `supabase/function
 
 ## Release prerequisites
 
-Keep the old jobs paused during a coordinated, authorized rollout. Back up the affected rows and record the existing schedules. Check for a unique constraint on `winnings.ticket_id` and `lottery_draws(game_type,draw_date)`, the existing admin function, valid cron authentication and a verified Resend sender. Apply the following migrations in order through the bound project.
+Keep the old jobs paused during a coordinated, authorized rollout. Back up the affected rows and record the existing schedules. Check for duplicate winning tickets, a unique key on `lottery_draws(game_type,draw_date)`, the existing admin function, valid cron authentication and a verified Resend sender. The draw migration adds a missing unique ticket index and stops on duplicates. The contribution migration replaces the original all-status key with a unique index on pending and confirmed claims so rejected attempts remain in the ledger. Apply the following migrations in order through the bound project.
 
 1. `20261212000001_captain_win_email.sql` adds the editable captain template and delivery reservation.
 2. `20261212000002_draw_processing.sql` adds estimates, draw holds, payment snapshots, a private missed-payment audit, paid-only allocations, departure history, settlement and the email queue. When supported, it extends only original default pg_cron schedules with retries. Custom schedules remain unchanged.

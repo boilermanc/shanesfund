@@ -1,5 +1,21 @@
 -- Edge functions are the only writers. This migration does not recalculate
 -- old results or assume that historical advertised jackpots were payouts.
+-- Settlement uses ON CONFLICT (ticket_id). Fail on duplicate history instead
+-- of silently discarding any existing winnings.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_index i
+    JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+    WHERE i.indrelid = 'public.winnings'::regclass AND a.attname = 'ticket_id'
+      AND i.indisunique AND i.indisvalid AND i.indimmediate
+      AND i.indnkeyatts = 1 AND i.indpred IS NULL
+  ) THEN
+    CREATE UNIQUE INDEX winnings_ticket_id_key ON public.winnings(ticket_id);
+  END IF;
+END;
+$$;
+
 ALTER TABLE public.tickets ADD COLUMN jurisdiction text
   CHECK (jurisdiction IN ('CA', 'fixed'));
 ALTER TABLE public.lottery_draws

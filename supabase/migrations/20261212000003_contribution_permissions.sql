@@ -1,3 +1,22 @@
+-- Preserve rejected claims without blocking a verified replacement. Install
+-- the active-claim guard before retiring the original all-status key.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_constraint
+    WHERE conrelid = 'public.contributions'::regclass
+      AND conname = 'contributions_pool_id_user_id_draw_date_key'
+      AND contype = 'u'
+  ) THEN
+    CREATE UNIQUE INDEX one_active_draw_payment
+      ON public.contributions(pool_id, user_id, draw_date)
+      WHERE status IN ('pending', 'confirmed');
+    ALTER TABLE public.contributions
+      DROP CONSTRAINT contributions_pool_id_user_id_draw_date_key;
+  END IF;
+END;
+$$;
+
 -- The original owner UPDATE policy and the later captain policy are permissive
 -- and combine with OR. Add restrictions without replacing existing read access.
 create policy "Members submit only their own pending contribution"

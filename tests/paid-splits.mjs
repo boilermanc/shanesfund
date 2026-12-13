@@ -38,12 +38,13 @@ async function prepare() {
     create table pool_members(user_id uuid, pool_id uuid, joined_at timestamptz, primary key(pool_id, user_id));
     create table contributions(id uuid primary key default gen_random_uuid(), pool_id uuid, user_id uuid,
       ticket_id uuid, amount numeric, draw_date date, paid boolean default false, paid_at timestamptz,
-      created_at timestamptz default now());
+      created_at timestamptz default now(),
+      constraint contributions_pool_id_user_id_draw_date_key unique(pool_id, user_id, draw_date));
     alter table contributions enable row level security;
     create table tickets(id uuid primary key, pool_id uuid, game_type text, draw_date date,
       checked boolean default false, is_winner boolean default false, numbers int[], bonus_number int,
       multiplier int, entered_by uuid);
-    create table winnings(id uuid primary key default gen_random_uuid(), ticket_id uuid unique,
+    create table winnings(id uuid primary key default gen_random_uuid(), ticket_id uuid,
       pool_id uuid, prize_tier text, prize_amount numeric, numbers_matched int, bonus_matched boolean,
       draw_date date, per_member_share numeric, contributing_members int);
     create table lottery_draws(id uuid primary key, draw_date date, game_type text, winning_numbers int[],
@@ -152,7 +153,7 @@ async function verifyMissedPayment(pool, member, outcome, {
       a.verification, a.method, a.outcome, a.captain_id=$5 and a.paid_at=$4
         and a.amount=c.amount and a.recorded_at>c.paid_at as audited
     from contributions c left join missed_payment_audit a on a.contribution_id=c.id
-    where c.pool_id=$1 and c.user_id=$2 and c.draw_date=$3`, args);
+    where c.pool_id=$1 and c.user_id=$2 and c.draw_date=$3 and c.status <> 'rejected'`, args);
   assert.deepEqual(payment, [{
     amount: 10, status: 'confirmed', paid: true, missed_payment_status: outcome,
     attested: true, verification, method, outcome, audited: true,
@@ -215,8 +216,16 @@ async function testMissedPayments(nextSaturday) {
   // who disabled optional reminders. The attestation stays in the private audit.
   await db.query(`update users set notification_preferences='{"reminders":false,"jackpot":false,"marketing":false}'
     where id=$1`, [id(19)]);
+  // A rejected claim stays in the ledger when the captain later verifies a receipt.
+  const history = () => rows(`select id, status, paid from contributions
+    where pool_id=$1 and user_id=$2 and draw_date=$3 order by status`, [id(57), id(18), date]);
+  const [rejected] = await history();
+  assert.equal(rejected.status, 'rejected');
   assert.equal(await recordMissed(57, 18, { ...receipt, note: '  ' + verification + '  ' }), 'confirmed');
   await assert.rejects(recordMissed(57, 18, receipt), duplicate);
+  const corrected = await history();
+  assert.equal(corrected.length, 2);
+  assert.deepEqual(corrected[1], rejected);
   await verifyMissedPayment(57, 18, 'confirmed', receipt);
   assert.ok(!(await candidates(57)).some(r => r.user_id === id(18)));
   for (const sql of [
@@ -501,11 +510,19 @@ async function testSplitReviews() {
 
 try {
   await prepare();
+  await assert.rejects(db.query('insert into winnings(ticket_id, pool_id, draw_date) values ($1,$1,$2)',
+    [id(61), date]), { code: '23505' });
 
   // Twenty members. Exactly twelve paid on time, including one verified legacy claim.
   const payers = Array.from({ length: 12 }, (_, i) => i + 2);
   for (const user of payers) await claim(50, user, { legacy: user === 13 });
-  await claim(50, 3); // Duplicate claims must not buy additional shares.
+  // Simulate a legacy import without the current constraint. A second paid
+  // record must never buy a second share. Restore the live baseline afterwards.
+  await db.exec('begin; alter table contributions drop constraint contributions_pool_id_user_id_draw_date_key');
+  await claim(50, 3, { legacy: true });
+  await settle(50);
+  assert.deepEqual(await shares(50), payers.map(n => ({ user_id: id(n), amount: 100 })));
+  await db.exec('rollback');
   await claim(50, 14, { verifier: 2 });
   await claim(50, 15, { amount: 9 });
   await claim(50, 16, { drawDate: '2025-12-03' });
@@ -533,6 +550,7 @@ try {
   await claim(54, 2, { status: 'pending' });
   for (const user of [1, 2, 3]) await claim(55, user);
   await claim(57, 2);
+  await claim(57, 18, { status: 'rejected', legacy: true });
   await claim(58, 2, { status: 'pending' });
   await claim(59, 2);
   // For independent reviews, member 1 captains every pool. Member 5 is the late correction.
@@ -546,6 +564,14 @@ try {
     [after, id(57), id(20)]);
   await migrate('20261212000003_contribution_permissions');
   await migrate('20261212000005_split_reviews');
+
+  // Even a bulk import bypassing the normal submission trigger cannot pair
+  // a pending claim with a confirmed payment for the same person and draw.
+  for (const [member, status] of [[2, 'pending'], [4, 'confirmed']]) {
+    await db.exec('begin; alter table contributions disable trigger stamp_draw_contribution');
+    await assert.rejects(claim(51, member, { status }), { code: '23505' });
+    await db.exec('rollback');
+  }
 
   // Attempting to backdate either timestamp must not bypass the server's draw cutoff.
   const submit = drawDay => as('authenticated', 7, () => one(`
