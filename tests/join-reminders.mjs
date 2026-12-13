@@ -33,8 +33,8 @@ try {
       (${id(50)},'${draw}',${id(4)},'pending'), (${id(50)},'${draw}',${id(5)},'confirmed'),
       (${id(50)},'${draw}',${id(6)},'rejected'), (${id(50)},'2020-01-01',${id(7)},'confirmed');
   `);
-  await db.exec(migration('20261212000002_draw_processing').match(/CREATE FUNCTION public\.draw_cutoff[\s\S]*?\$\$;/)[0]);
-  await db.exec(migration('20261212000004_contribution_reminders'));
+  await db.exec(migration('20261213184104_draw_processing').match(/CREATE FUNCTION public\.draw_cutoff[\s\S]*?\$\$;/)[0]);
+  await db.exec(migration('20261213184113_contribution_reminders'));
   await db.exec(`set role anon; set fixture.uid=${id(1)}`);
   await assert.rejects(send(), { code: '42501' });
   await db.exec(`set role authenticated; set fixture.uid=${id(2)}`);

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { captainMessage, deliverCaptainEmail, wantsWin } from "../supabase/functions/check-wins/captainEmail.ts";
 
-const migration = readFileSync(new URL("../supabase/migrations/20261212000001_captain_win_email.sql", import.meta.url), "utf8");
+const migration = readFileSync(new URL("../supabase/migrations/20261213184058_captain_win_email.sql", import.meta.url), "utf8");
 const template = { subject: "Congratulations, Captain!", html_body: migration.split("$email$")[1] };
 const win = {
   poolId: "pool-12", poolName: "Friends <b>& {{support_note}}", captainId: "captain",

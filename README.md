@@ -51,6 +51,7 @@ The browser and server use the same number and prize rules in `supabase/function
 
 ## Win checks and captain emails
 
+- The result and win jobs report `off_schedule_dates` for historical plays on dates with no drawing for that game. Those plays stay unchecked. Verify the printed ticket before correcting a date.
 - Dashboard and Board previews never settle a ticket. The server fetches recent results and missing draw dates, then checks outstanding plays by game and date. Admin Quick Actions invoke authenticated jobs. The winner check can send messages. An authorized request can target a game and date.
 - A winning ticket adds to the pool total once. Personal shares require membership at cutoff and one full, captain-confirmed payment for that exact pool and draw. This includes the captain. Payment happens outside the app. Members submit claims before cutoff and captains may confirm them later. Only the documented missed-payment process above allows a later entry for money already received before cutoff.
 - A valid pending payment holds every winning ticket for that pool and date (`awaiting_confirmation`). The captain gets a link to the dated ledger. The last confirmation or rejection automatically resolves the split in the same transaction. Rejected, late, incomplete and unrelated payments earn nothing. If nobody qualifies, the win stays on record with `no_eligible_payments` and no shares.
@@ -64,11 +65,11 @@ The browser and server use the same number and prize rules in `supabase/function
 
 Keep the old jobs paused during a coordinated, authorized rollout. Back up the affected rows and record the existing schedules. Check for duplicate winning tickets, a unique key on `lottery_draws(game_type,draw_date)`, the existing admin function, valid cron authentication and a verified Resend sender. The draw migration adds a missing unique ticket index and stops on duplicates. The contribution migration replaces the original all-status key with a unique index on pending and confirmed claims so rejected attempts remain in the ledger. Apply the following migrations in order through the bound project.
 
-1. `20261212000001_captain_win_email.sql` adds the editable captain template and delivery reservation.
-2. `20261212000002_draw_processing.sql` adds estimates, draw holds, payment snapshots, a private missed-payment audit, paid-only allocations, departure history, settlement and the email queue. When supported, it extends only original default pg_cron schedules with retries. Custom schedules remain unchanged.
-3. `20261212000003_contribution_permissions.sql` enforces the submission cutoff, protects payment details, allows verified captain corrections with pool-wide notices and resolves held winnings after a captain decision. Apply together with step 2 before enabling settlement.
-4. `20261212000004_contribution_reminders.sql` enables authenticated in-app reminders.
-5. `20261212000005_split_reviews.sql` adds versioned corrections, independent votes, audit history and external payout tracking. Apply all five migrations before enabling corrections or draw jobs.
+1. `20261213184058_captain_win_email.sql` adds the editable captain template and delivery reservation.
+2. `20261213184104_draw_processing.sql` adds estimates, draw holds, payment snapshots, a private missed-payment audit, paid-only allocations, departure history, settlement and the email queue. When supported, it extends only original default pg_cron schedules with retries. Custom schedules remain unchanged.
+3. `20261213184108_contribution_permissions.sql` enforces the submission cutoff, protects payment details, allows verified captain corrections with pool-wide notices and resolves held winnings after a captain decision. Apply together with step 2 before enabling settlement.
+4. `20261213184113_contribution_reminders.sql` enables authenticated in-app reminders.
+5. `20261213184117_split_reviews.sql` adds versioned corrections, independent votes, audit history and external payout tracking. Apply all five migrations before enabling corrections or draw jobs.
 
 Release the four checked functions and frontend together. Verify the active jobs, fetch results, validate an isolated draw and test retry behavior using test recipients before enabling real sends. Reconcile any old checked tickets and queued backlog before enabling the template. To pause sends, deactivate `captain_win`. To stop processing, pause the jobs. Preserve historical shares, holds, outbox keys and logs while resolving issues. Rolling back the frontend alone cannot reverse a delivery or settlement.
 

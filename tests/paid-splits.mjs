@@ -57,7 +57,7 @@ async function prepare() {
   `);
   await migrate('20260218000003_contributions_rls_policies');
   await migrate('20260219000001_add_contribution_status');
-  await migrate('20261212000002_draw_processing');
+  await migrate('20261213184104_draw_processing');
 
   // Seed historical claims before installing the submission timestamp trigger.
   await db.exec(`
@@ -562,8 +562,8 @@ try {
   }
   await db.query('update pool_members set joined_at=$1 where pool_id=$2 and user_id=$3',
     [after, id(57), id(20)]);
-  await migrate('20261212000003_contribution_permissions');
-  await migrate('20261212000005_split_reviews');
+  await migrate('20261213184108_contribution_permissions');
+  await migrate('20261213184117_split_reviews');
 
   // Even a bulk import bypassing the normal submission trigger cannot pair
   // a pending claim with a confirmed payment for the same person and draw.

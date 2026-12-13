@@ -45,10 +45,14 @@ async function readFeed(game: Game, dates?: string[]): Promise<Record<string, un
 
 serve(lotteryRequest(async (db, games, date) => {
   const results: { game_type: Game; draw_date?: string; success: boolean; error?: string }[] = [];
+  let offSchedule = 0;
   for (const game of games) {
     if (date && !isDrawDay(game, date)) continue;
     try {
       const missing = new Set(date ? [date] : await pendingDates(db, game, true));
+      for (const day of missing) {
+        if (!isDrawDay(game, day)) { missing.delete(day); offSchedule++; }
+      }
       const save = async (row: Record<string, unknown>, requested?: string[]) => {
         const draw = row && parseDraw(game, row);
         if (!draw || (requested && !requested.includes(draw.draw_date))) {
@@ -69,7 +73,7 @@ serve(lotteryRequest(async (db, games, date) => {
         if (!recent.length) throw new Error("Empty feed");
         for (const row of recent) await save(row);
       }
-      const dates = [...missing].filter(d => isDrawDay(game, d));
+      const dates = [...missing];
       for (let i = 0; i < dates.length; i += 30) {
         const batch = dates.slice(i, i + 30);
         for (const row of await readFeed(game, batch)) await save(row, batch);
@@ -83,6 +87,6 @@ serve(lotteryRequest(async (db, games, date) => {
   }
   return {
     success: results.length > 0 && results.every(r => r.success),
-    draws_processed: results.filter(r => r.success).length, results,
+    draws_processed: results.filter(r => r.success).length, off_schedule_dates: offSchedule, results,
   };
 }));

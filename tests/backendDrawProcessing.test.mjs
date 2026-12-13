@@ -57,6 +57,27 @@ test("missing credentials and inactive administrators cannot invoke a job", asyn
   assert.deepEqual(checks, ["is_admin"]);
 });
 
+test("legacy off-schedule tickets stay unchecked without poisoning retries", async () => {
+  const offSchedule = "2026-12-09"; // Wednesday, no Mega Millions drawing.
+  const writes = [];
+  const db = {
+    rpc(name, args) {
+      if (name === "pending_draw_dates") return { data: [offSchedule] };
+      writes.push(name);
+      return { data: "unchanged" };
+    },
+    from() { throw new Error("Must not settle an off-schedule ticket"); },
+  };
+  const feed = edge("fetch-lottery-results", db, async () => Response.json([raw]));
+  const checker = edge("check-wins", db);
+  for (const worker of [feed, checker]) {
+    const report = await worker.run({ game_type: game });
+    assert.equal(report.success, true);
+    assert.equal(report.off_schedule_dates, 1);
+  }
+  assert.deepEqual(writes, ["ingest_lottery_draw"]);
+});
+
 test("a delayed drawing is fetched by exact date and never masked by a newer result", async () => {
   const dates = [];
   let delayed = true;

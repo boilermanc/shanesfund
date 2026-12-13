@@ -103,12 +103,15 @@ async function processDraw(db: LotteryClient, game: Game, date: string) {
 
 serve(lotteryRequest(async (db, games, date) => {
   const results = [];
-  let checked = 0, wins = 0, errors = 0;
+  let checked = 0, wins = 0, errors = 0, offSchedule = 0;
   for (const game of games) {
     if (date && !isDrawDay(game, date)) continue;
     try {
       const dates = date ? [date] : await pendingDates(db, game, false);
       for (const drawDate of dates) {
+        // Legacy tickets can have a date when this game was never drawn.
+        // Keep them unchecked for manual review without failing every run.
+        if (!isDrawDay(game, drawDate)) { offSchedule++; continue; }
         try {
           const result = await processDraw(db, game, drawDate);
           checked += result.tickets_checked;
@@ -131,7 +134,7 @@ serve(lotteryRequest(async (db, games, date) => {
   const emails = await drainEmails(db, games, date);
   return {
     success: !errors && !emails.failed && (!date || results.length > 0),
-    checked_count: checked, wins_found: wins, processing_errors: errors,
+    checked_count: checked, wins_found: wins, processing_errors: errors, off_schedule_dates: offSchedule,
     captain_emails: emails, results,
   };
 }));
