@@ -42,11 +42,12 @@ const DashboardHeader: React.FC<DashboardHeaderProps> = ({ user, totalPoolValue,
   };
 
   // Find the pool with the soonest draw date for the "next draw" display
-  const nextPool = pools.length > 0
-    ? pools.reduce((soonest, pool) => pool.draw_date < soonest.draw_date ? pool : soonest)
+  const active = pools.filter(pool => pool.status === 'active');
+  const nextPool = active.length > 0
+    ? active.reduce((soonest, pool) => pool.draw_date < soonest.draw_date ? pool : soonest)
     : null;
 
-  const hasPools = pools.length > 0;
+  const hasPools = active.length > 0;
 
   return (
     <div className="space-y-4 sm:space-y-6 md:space-y-8 pt-4 sm:pt-6 md:pt-8">

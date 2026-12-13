@@ -17,9 +17,9 @@ const AboutUs: React.FC<AboutUsProps> = ({ onBack }) => {
         <div className="absolute bottom-[-10%] left-[-20%] w-[50%] h-[50%] bg-[#006D77]/5 blur-[120px] rounded-full" />
       </div>
 
-      <Header onScrollToSignup={() => {}} />
+      <Header />
 
-      <main className="py-12 sm:py-16 md:py-20">
+      <main className="pt-24 pb-12 sm:pt-28 sm:pb-16">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Back Button */}
           <motion.button

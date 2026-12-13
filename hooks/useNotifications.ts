@@ -9,8 +9,8 @@ export const useNotifications = (userId: string | undefined) => {
   useEffect(() => {
     if (!userId) return;
 
-    loadNotifications(userId);
     startNotificationListener(userId);
+    void loadNotifications(userId);
 
     return () => {
       stopNotificationListener();

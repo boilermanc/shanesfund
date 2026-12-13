@@ -164,24 +164,32 @@ const EditGoalModal: React.FC<{ currentGoal: number; onSave: (amount: number) =>
 
 const BarChart: React.FC<{ data: MonthlyWinning[]; onBarClick: (month: string) => void }> = ({ data, onBarClick }) => {
   const maxValue = Math.max(...data.map(d => d.value), 1);
+  const hasResults = data.some(month => month.value > 0 || month.pending);
 
   return (
     <div className="space-y-4 sm:space-y-6">
       <div className="flex justify-between items-center px-2">
         <h3 className="text-base sm:text-lg font-black text-[#006D77] tracking-tight flex items-center gap-2">
           <TrendingUp size={18} className="text-[#83C5BE]" />
-          Winning Trends
+          Pool winnings
         </h3>
-        {data.some(d => d.value > 0) && (
+        {hasResults && (
           <p className="text-[8px] sm:text-[9px] font-black text-[#83C5BE] uppercase tracking-widest">Tap bars for details</p>
         )}
       </div>
       <div className="bg-white rounded-[2rem] sm:rounded-[2.5rem] p-5 sm:p-8 border border-[#FFDDD2] warm-shadow flex flex-col gap-4 sm:gap-6">
-        {data.some(d => d.value > 0) ? (
+        {hasResults ? (
           <div className="flex items-end justify-between h-32 sm:h-40 md:h-56 px-2">
             {data.map((item, i) => (
-              <div key={i} className="flex flex-col items-center gap-2 sm:gap-3 flex-1 group cursor-pointer" onClick={() => item.value > 0 && onBarClick(item.label)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (item.value > 0) onBarClick(item.label); } }} role="button" tabIndex={0}>
-                <div className="relative w-full flex justify-center items-end h-full">
+              <button
+                type="button"
+                key={item.label}
+                disabled={!item.value && !item.pending}
+                onClick={() => onBarClick(item.label)}
+                className="flex h-full flex-1 flex-col items-center justify-end gap-2 sm:gap-3 group disabled:cursor-default"
+              >
+                {item.pending && <span className="text-[10px] font-bold text-[#006D77]">Pending</span>}
+                <div className="relative w-full flex flex-1 justify-center items-end">
                   <motion.div
                     initial={{ height: 0 }}
                     animate={{ height: item.value > 0 ? `${(item.value / maxValue) * 100}%` : '2px' }}
@@ -192,7 +200,7 @@ const BarChart: React.FC<{ data: MonthlyWinning[]; onBarClick: (month: string) =
                   />
                 </div>
                 <span className="text-[10px] sm:text-xs font-black text-[#006D77] uppercase tracking-wider group-hover:text-[#E29578] transition-colors">{item.label}</span>
-              </div>
+              </button>
             ))}
           </div>
         ) : (
@@ -206,15 +214,7 @@ const BarChart: React.FC<{ data: MonthlyWinning[]; onBarClick: (month: string) =
   );
 };
 
-interface WinningTicket {
-  game: string;
-  date: string;
-  prize: string;
-  numbers: number[];
-  bonus: number;
-}
-
-const WinningTicketsModal: React.FC<{ month: string; tickets: WinningTicket[]; onClose: () => void }> = ({ month, tickets, onClose }) => {
+const WinningTicketsModal: React.FC<{ month: string; tickets: WinningTicketDetail[]; onClose: () => void }> = ({ month, tickets, onClose }) => {
   return (
     <FocusTrap onClose={onClose}>
       <motion.div
@@ -259,6 +259,7 @@ const WinningTicketsModal: React.FC<{ month: string; tickets: WinningTicket[]; o
                   </div>
                   <p className="text-xs sm:text-sm font-black text-[#E29578]">{ticket.prize}</p>
                 </div>
+                {ticket.splitNote && <p className="text-xs font-medium text-[#006D77]">{ticket.splitNote}</p>}
                 <div className="flex gap-1 sm:gap-1.5 justify-center">
                   {ticket.numbers.map((n, idx) => (
                     <div key={idx} className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-[#006D77]/5 border border-[#006D77]/10 flex items-center justify-center text-[8px] sm:text-[9px] font-black text-[#006D77]">
@@ -358,7 +359,7 @@ const WealthInsights: React.FC = () => {
   const [editingGoal, setEditingGoal] = useState(false);
 
   const user = useStore((s) => s.user);
-  const setUser = useStore((s) => s.setUser);
+  const sessionVersion = useStore((s) => s.sessionVersion);
   const { insights, loading, error, refetch } = useInsights(user?.id);
 
   const savingsGoal = user?.savings_goal ?? null;
@@ -367,15 +368,14 @@ const WealthInsights: React.FC = () => {
     if (!user) return;
     setEditingGoal(false);
 
-    // Optimistic update
-    setUser({ ...user, savings_goal: amount });
-
     const { error: saveError } = await updateSavingsGoal(user.id, amount);
+    const account = useStore.getState();
+    if (account.sessionVersion !== sessionVersion || account.user?.id !== user.id) return;
     if (saveError) {
-      console.error('Failed to save goal:', saveError);
-      // Revert on error
-      setUser(user);
+      account.showToast('Could not save your goal. Please try again.', 'error');
+      return;
     }
+    account.setUser({ ...account.user, savings_goal: amount });
   };
 
   if (loading) {
@@ -386,18 +386,18 @@ const WealthInsights: React.FC = () => {
     return <ErrorState onRetry={refetch} />;
   }
 
-  if (!insights || insights.monthlyWinnings.length === 0) {
+  if (!insights || (!insights.monthlyWinnings.length && !insights.personalShare &&
+      !insights.totalContributed && !insights.unsettledShares)) {
     return <EmptyState />;
   }
 
-  const { totalWinnings, personalShare, totalContributed, monthlyWinnings, winningTickets, poolStats } = insights;
+  const { totalWinnings, personalShare, totalContributed, monthlyWinnings, winningTickets, poolStats,
+    unsettledShares, pendingPrizes } = insights;
 
-  const hasWinnings = totalWinnings > 0;
-  const hasContributions = totalContributed > 0;
-  const hasROI = hasWinnings || hasContributions;
+  const hasROI = personalShare > 0 || totalContributed > 0;
   const profit = personalShare - totalContributed;
   const profitPct = totalContributed > 0 ? Math.round((profit / totalContributed) * 100) : 0;
-  const goalPercentage = savingsGoal && savingsGoal > 0 ? (totalWinnings / savingsGoal) * 100 : 0;
+  const goalPercentage = savingsGoal && savingsGoal > 0 ? (personalShare / savingsGoal) * 100 : 0;
 
   return (
     <motion.div
@@ -428,13 +428,19 @@ const WealthInsights: React.FC = () => {
       {/* Header Section */}
       <motion.section variants={{ hidden: { opacity: 0, y: 10 }, visible: { opacity: 1, y: 0 } }} className="text-center px-4">
         <h2 className="text-[10px] sm:text-[11px] font-black text-[#83C5BE] uppercase tracking-[0.3em] sm:tracking-[0.4em] mb-3 sm:mb-4">Wealth Insights</h2>
-        {hasWinnings ? (
-          <>
-            <h1 className="text-4xl sm:text-5xl md:text-6xl font-black text-[#006D77] tracking-tighter">{formatCurrency(totalWinnings)}</h1>
-            <p className="text-xs sm:text-sm font-bold text-[#83C5BE] mt-2">Your Personal Share: <span className="text-[#006D77]">{formatCurrency(personalShare)}</span></p>
-          </>
-        ) : (
-          <p className="text-sm sm:text-base font-bold text-[#83C5BE] mt-2">No winnings yet — keep playing!</p>
+        <h1 className="text-4xl sm:text-5xl md:text-6xl font-black text-[#006D77] tracking-tighter">{formatCurrency(personalShare)}</h1>
+        <p className="text-sm sm:text-base font-bold text-[#006D77] mt-2">Your confirmed shares</p>
+        {monthlyWinnings.length > 0 && (
+          <p className="text-sm text-[#295D60] mt-3">
+            {pendingPrizes && !totalWinnings
+              ? 'Pool prize amounts are pending.'
+              : `Your pools won ${formatCurrency(totalWinnings)}${pendingPrizes ? ', plus prizes still being verified' : ''}.`}
+          </p>
+        )}
+        {unsettledShares && (
+          <p className="mx-auto mt-2 max-w-md text-sm text-[#295D60]">
+            Some pool prizes have pending or unverified splits. Only confirmed individual shares count toward your goal.
+          </p>
         )}
       </motion.section>
 
@@ -454,7 +460,7 @@ const WealthInsights: React.FC = () => {
 
       {/* Performance Chart */}
       <motion.section variants={{ hidden: { opacity: 0 }, visible: { opacity: 1 } }}>
-        <BarChart data={monthlyWinnings} onBarClick={(month) => setSelectedMonth(month)} />
+        {monthlyWinnings.length > 0 && <BarChart data={monthlyWinnings} onBarClick={setSelectedMonth} />}
       </motion.section>
 
       {/* ROI Section — only show when there's actual financial data */}
@@ -470,15 +476,18 @@ const WealthInsights: React.FC = () => {
                 <p className="text-lg sm:text-xl font-black text-[#006D77]">{formatCurrency(totalContributed)}</p>
               </div>
               <div className="flex-1 p-5 sm:p-8 bg-[#EDF6F9]/50">
-                <p className="text-[9px] sm:text-[10px] font-black text-[#83C5BE] uppercase tracking-widest mb-1">Total Returns</p>
+                <p className="text-[9px] sm:text-[10px] font-black text-[#83C5BE] uppercase tracking-widest mb-1">Your confirmed shares</p>
                 <p className="text-lg sm:text-xl font-black text-[#006D77]">{formatCurrency(personalShare)}</p>
               </div>
             </div>
-            <div className={`py-2.5 sm:py-3 text-center ${profit >= 0 ? 'bg-[#E29578]' : 'bg-[#006D77]'}`}>
-              <p className="text-[10px] sm:text-[11px] font-black text-white uppercase tracking-[0.2em] sm:tracking-[0.3em]">
-                {profit >= 0 ? 'Profit' : 'Loss'}: {profit >= 0 ? '+' : ''}{formatCurrency(profit)} ({profitPct}%)
-              </p>
-            </div>
+            {!unsettledShares && !pendingPrizes && (
+              <div className="py-2.5 sm:py-3 text-center bg-[#006D77]">
+                <p className="text-xs font-bold text-white">
+                  Confirmed shares minus contributions {profit < 0 ? '−' : ''}{formatCurrency(Math.abs(profit))}
+                  {totalContributed > 0 && ` (${profitPct}%)`}
+                </p>
+              </div>
+            )}
           </div>
         </motion.section>
       )}
@@ -511,7 +520,7 @@ const WealthInsights: React.FC = () => {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-xs sm:text-sm font-black text-[#83C5BE]">{formatCurrency(pool.totalWins)} won</p>
+                    <p className="text-xs sm:text-sm font-black text-[#83C5BE]">{pool.pending ? 'Prize total pending' : formatCurrency(pool.totalWins) + ' won'}</p>
                   </div>
                 </div>
               );

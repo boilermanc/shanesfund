@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Heart } from 'lucide-react';
+import ShaneMascot from '../ShaneMascot';
 
 const Footer: React.FC = () => {
   const currentYear = new Date().getFullYear();
@@ -27,13 +28,10 @@ const Footer: React.FC = () => {
           <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-4">
             <a
               href="/"
+              aria-label="Shane's Retirement Fund home"
               onClick={(e) => handleNavigation(e, '/')}
             >
-              <img
-                src="/logo.png"
-                alt="Shane's Retirement Fund"
-                className="h-12 w-auto"
-              />
+              <ShaneMascot size="sm" decorative />
             </a>
             <span className="hidden sm:block text-[#006D77]/30">|</span>
             <p className="text-sm text-[#006D77]/60 font-medium">

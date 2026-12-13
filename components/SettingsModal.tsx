@@ -5,7 +5,6 @@ import {
   User, 
   Bell, 
   Shield, 
-  CreditCard, 
   LogOut, 
   ChevronRight, 
   Moon,
@@ -63,6 +62,7 @@ const Toggle: React.FC<{ active: boolean; onToggle: () => void }> = ({ active, o
 
 const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   const { user } = useStore();
+  const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
   const [notifications, setNotifications] = useState(true);
   const [biometrics, setBiometrics] = useState(false);
 
@@ -102,14 +102,22 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
         <section className="mb-8 sm:mb-12">
           <div className="flex items-center gap-4 sm:gap-5 p-4 sm:p-6 bg-white rounded-[2rem] sm:rounded-[2.5rem] border-[#FFDDD2] border warm-shadow">
             <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-[1.5rem] sm:rounded-[2rem] bg-[#E29578] p-1 shadow-lg shadow-[#FFDDD2]">
-              <img src={user?.avatar_url} className="w-full h-full rounded-[1.5rem] sm:rounded-[2rem] object-cover border-2 sm:border-4 border-white" alt="" />
+              {user?.avatar_url && user.avatar_url !== failedAvatar ? (
+                <img
+                  src={user.avatar_url}
+                  className="w-full h-full rounded-[1.5rem] sm:rounded-[2rem] object-cover border-2 sm:border-4 border-white"
+                  alt=""
+                  onError={() => setFailedAvatar(user.avatar_url)}
+                />
+              ) : (
+                <span aria-hidden="true" className="grid place-items-center w-full h-full rounded-[1.5rem] sm:rounded-[2rem] bg-[#006D77] text-white text-2xl font-black uppercase">
+                  {Array.from(user?.display_name?.trim() || user?.email || '?')[0]}
+                </span>
+              )}
             </div>
             <div className="flex-1 min-w-0">
               <h3 className="text-lg sm:text-xl font-black text-[#006D77] truncate">{user?.display_name}</h3>
               <p className="text-xs sm:text-sm font-bold text-[#83C5BE] truncate">{user?.email}</p>
-              <div className="mt-1.5 sm:mt-2 inline-flex items-center gap-2 px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full bg-[#E29578]/10 border border-[#E29578]/20">
-                <span className="text-[9px] sm:text-[10px] font-black text-[#E29578] uppercase tracking-wider">Pro Status</span>
-              </div>
             </div>
           </div>
         </section>
@@ -119,7 +127,6 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
           <div>
             <h4 className="text-[10px] sm:text-[11px] text-[#83C5BE] font-black uppercase tracking-[0.25em] sm:tracking-[0.35em] mb-4 sm:mb-5 ml-3 sm:ml-4">Core Settings</h4>
             <SettingItem icon={<User size={18} />} title="Profile Details" subtitle="Personal Identity" />
-            <SettingItem icon={<CreditCard size={18} />} title="Billing & Wallet" subtitle="Visa •••• 4242" />
           </div>
 
           <div>

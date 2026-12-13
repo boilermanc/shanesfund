@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Mail, Lock, X, ArrowRight, Loader2, User as UserIcon, Eye, EyeOff } from 'lucide-react';
-import { useStore } from '../store/useStore';
 import { signIn, signUp } from '../services/auth';
 import FocusTrap from './FocusTrap';
+import { useNavigate } from 'react-router-dom';
 interface LoginModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -11,19 +11,29 @@ interface LoginModalProps {
 }
 const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, initialMode = 'login' }) => {
   const [isLogin, setIsLogin] = useState(initialMode === 'login');
-  useEffect(() => {
-    if (isOpen) setIsLogin(initialMode === 'login');
-  }, [isOpen, initialMode]);
+  const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { setAuthenticated, setUser } = useStore();
+  const [confirmation, setConfirmation] = useState(false);
+  useEffect(() => {
+    if (isOpen) {
+      setIsLogin(initialMode === 'login');
+      setEmail('');
+      setPassword('');
+      setFullName('');
+      setError(null);
+      setShowPassword(false);
+      setConfirmation(false);
+    }
+  }, [isOpen, initialMode]);
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setConfirmation(false);
     setIsLoading(true);
     try {
       if (isLogin) {
@@ -34,9 +44,8 @@ const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, initialMode = 
           return;
         }
         if (user) {
-          setUser(user);
-          setAuthenticated(true);
           onClose();
+          if (window.location.pathname !== '/') navigate('/');
         }
       } else {
         if (password.length < 6) {
@@ -51,11 +60,12 @@ const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, initialMode = 
           return;
         }
         if (user) {
-          setUser(user);
-          setAuthenticated(true);
           onClose();
+          if (window.location.pathname !== '/') navigate('/');
         } else {
-          setError('Please check your email to confirm your account');
+          setPassword('');
+          setShowPassword(false);
+          setConfirmation(true);
         }
       }
     } catch (err) {
@@ -68,13 +78,6 @@ const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, initialMode = 
     if (e.target === e.currentTarget) {
       onClose();
     }
-  };
-  const resetForm = () => {
-    setEmail('');
-    setPassword('');
-    setFullName('');
-    setError(null);
-    setShowPassword(false);
   };
   return (
     <AnimatePresence>
@@ -98,27 +101,33 @@ const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, initialMode = 
             role="dialog"
             aria-modal="true"
             aria-label={isLogin ? 'Sign in' : 'Create account'}
-            className="fixed top-0 left-0 right-0 z-[101] max-w-lg mx-auto"
+            className="fixed top-0 left-0 right-0 z-[101] max-h-[100dvh] overflow-y-auto overscroll-contain max-w-lg mx-auto"
           >
             <div className="bg-[#F2E9D4] rounded-b-[2rem] sm:rounded-b-[2.5rem] p-6 sm:p-8 shadow-2xl">
               {/* Header */}
               <div className="flex items-center justify-between mb-6">
                 <div>
                   <h2 className="text-2xl sm:text-3xl font-black text-[#006D77] tracking-tight">
-                    {isLogin ? 'Welcome Back' : 'Join the Pool'}
+                    {isLogin ? 'Welcome back' : 'Create a free account'}
                   </h2>
-                  <p className="text-sm text-[#83C5BE] font-semibold mt-1">
-                    {isLogin ? 'Sign in to your account' : 'Create your account'}
+                  <p className="text-sm text-[#365F60] font-semibold mt-1">
+                    {isLogin ? 'Sign in to your account' : 'Every pool and every feature is included.'}
                   </p>
                 </div>
                 <button
                   onClick={onClose}
+                  aria-label="Close"
                   className="p-2 rounded-full bg-[#006D77]/10 text-[#006D77] hover:bg-[#006D77]/20 transition-colors"
                 >
                   <X size={20} strokeWidth={2.5} />
                 </button>
               </div>
               {/* Error Message */}
+              {confirmation && (
+                <p role="status" className="mb-4 rounded-xl bg-white p-4 font-semibold text-[#00545C]">
+                  Check your email to confirm your account, then log in.
+                </p>
+              )}
               <AnimatePresence>
                 {error && (
                   <motion.div
@@ -127,7 +136,7 @@ const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, initialMode = 
                     exit={{ opacity: 0, y: -10 }}
                     className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl"
                   >
-                    <p className="text-red-600 text-sm font-bold text-center">{error}</p>
+                    <p role="alert" className="text-red-700 text-sm font-bold text-center">{error}</p>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -199,13 +208,14 @@ const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, initialMode = 
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
                       className="absolute right-5 top-1/2 -translate-y-1/2 text-[#83C5BE] hover:text-[#006D77] transition-colors"
                     >
                       {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                     </button>
                   </div>
                   {!isLogin && (
-                    <p className="text-[10px] text-[#83C5BE] ml-4">Must be at least 6 characters</p>
+                    <p className="text-xs text-[#365F60] ml-4">Must be at least 6 characters</p>
                   )}
                 </div>
                 <div className="flex gap-3 pt-2">
@@ -220,7 +230,7 @@ const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, initialMode = 
                   <button
                     type="submit"
                     disabled={isLoading}
-                    className="flex-1 py-4 rounded-[1.5rem] bg-[#E29578] text-white font-black shadow-lg shadow-[#E29578]/20 btn-shimmer flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-70"
+                    className="flex-1 py-4 rounded-[1.5rem] bg-[#006D77] text-white font-black shadow-lg shadow-[#006D77]/20 flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-70"
                   >
                     {isLoading ? (
                       <motion.div
@@ -240,12 +250,15 @@ const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, initialMode = 
               </form>
               {/* Toggle Login/Signup */}
               <div className="mt-4 text-center">
-                <p className="text-sm text-[#83C5BE] font-semibold">
+                <p className="text-sm text-[#365F60] font-semibold">
                   {isLogin ? "Don't have an account?" : 'Already a member?'}{' '}
                   <button
                     onClick={() => {
                       setIsLogin(!isLogin);
                       setError(null);
+                      setConfirmation(false);
+                      setPassword('');
+                      setShowPassword(false);
                     }}
                     disabled={isLoading}
                     className="text-[#006D77] font-black underline decoration-[#006D77]/30 hover:decoration-[#006D77] transition-all disabled:opacity-50"

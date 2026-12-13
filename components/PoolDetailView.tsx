@@ -6,6 +6,7 @@ import {
   Crown,
   Share2,
   Check,
+  ClipboardList,
   Plus,
   Loader2,
   Camera,
@@ -23,31 +24,22 @@ import {
 import { supabase } from '../lib/supabase';
 import { getPool, unarchivePool } from '../services/pools';
 import type { PoolWithMembers } from '../services/pools';
-import type { TicketWithUser, Winning } from '../types/database';
+import type { TicketWithUser } from '../types/database';
 import ArchivePoolModal from './ArchivePoolModal';
+import InviteShareScreen from './InviteShareScreen';
+import { myShare, splitNote, type WinningWithShares } from '../utils/shares';
 import { useStore } from '../store/useStore';
-import { getNextDrawDate, getDrawSchedule, isDrawClosed, formatDrawDate } from '../utils/drawSchedule';
+import { getNextDrawDate, getNextDrawDateKey, getDrawInstant, getEasternDateKey, getDrawSchedule, isDrawClosed, formatDrawDate } from '../utils/drawSchedule';
 import FocusTrap from './FocusTrap';
-
-interface PoolMemberDisplay {
-  id: string;
-  user_id: string;
-  role: 'captain' | 'member';
-  joined_at: string;
-  users?: {
-    id: string;
-    display_name: string;
-    avatar_url: string | null;
-    email: string;
-  };
-}
 
 interface PoolDetailViewProps {
   poolId: string;
   onClose: () => void;
   onScanTicket?: (poolContext: { id: string; name: string; game_type: 'powerball' | 'mega_millions' }) => void;
   onManualEntry?: (poolContext: { id: string; name: string; game_type: 'powerball' | 'mega_millions' }) => void;
-  onOpenLedger?: () => void;
+  onOpenLedger?: (drawDate?: string) => void;
+  refreshVersion?: number;
+  onPoolChanged?: () => void;
 }
 
 const PRIZE_TIER_LABELS: Record<string, string> = {
@@ -63,13 +55,8 @@ const PRIZE_TIER_LABELS: Record<string, string> = {
 };
 
 function getCountdown(gameType: 'powerball' | 'mega_millions') {
-  const nextDraw = getNextDrawDate(gameType);
-  const drawHour = gameType === 'powerball' ? 22 : 23;
-  const drawMinute = gameType === 'powerball' ? 59 : 0;
-  const drawTime = new Date(nextDraw);
-  drawTime.setHours(drawHour, drawMinute, 0, 0);
-
   const now = new Date();
+  const drawTime = getDrawInstant(gameType, getNextDrawDateKey(gameType, now));
   const diff = Math.max(0, drawTime.getTime() - now.getTime());
 
   return {
@@ -96,7 +83,7 @@ function getDrawStatus(
   drawTickets: TicketWithUser[],
   gameType: 'powerball' | 'mega_millions'
 ): { color: string; label: string; icon?: 'clock' | 'check' | 'winner' | 'miss' } {
-  const todayET = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const todayET = getEasternDateKey();
 
   if (drawDate > todayET) {
     return { color: '#3B82F6', label: 'Upcoming' };
@@ -164,19 +151,19 @@ function subGroupBySlip(drawTickets: TicketWithUser[]): TicketSlipGroup[] {
   return result;
 }
 
-const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScanTicket, onManualEntry, onOpenLedger }) => {
-  const { user } = useStore();
+const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScanTicket, onManualEntry, onOpenLedger, refreshVersion, onPoolChanged }) => {
+  const { user, showToast } = useStore();
   const [pool, setPool] = useState<PoolWithMembers | null>(null);
-  const [members, setMembers] = useState<PoolMemberDisplay[]>([]);
+  const members = pool?.pool_members ?? [];
   const [tickets, setTickets] = useState<TicketWithUser[]>([]);
-  const [winnings, setWinnings] = useState<Winning[]>([]);
+  const [winnings, setWinnings] = useState<WinningWithShares[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [ticketsError, setTicketsError] = useState<string | null>(null);
   const [winningsError, setWinningsError] = useState<string | null>(null);
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [winningsLoading, setWinningsLoading] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [showInvite, setShowInvite] = useState(false);
   const [infoCopied, setInfoCopied] = useState(false);
   const [countdown, setCountdown] = useState({ days: 0, hours: 0, minutes: 0 });
   const [fabOpen, setFabOpen] = useState(false);
@@ -199,14 +186,15 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
   const fetchWinnings = useCallback(async () => {
     const { data, error } = await supabase
       .from('winnings')
-      .select('*')
+      .select('*, winning_shares(amount)')
       .eq('pool_id', poolId)
       .order('draw_date', { ascending: false });
     return { data: data || [], error: error?.message || null };
   }, [poolId]);
 
-  // Fetch all data on mount with Promise.all
+  // Also refresh the open pool after a ticket save and ignore superseded responses.
   useEffect(() => {
+    let cancelled = false;
     const loadData = async () => {
       setLoading(true);
 
@@ -216,13 +204,16 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
         fetchWinnings(),
       ]);
 
+      if (cancelled) return;
+      setError(null);
+      setTicketsError(null);
+      setWinningsError(null);
       if (poolResult.error || !poolResult.data) {
         setError(poolResult.error || 'Pool not found');
         setLoading(false);
         return;
       }
       setPool(poolResult.data);
-      setMembers(poolResult.data.pool_members || []);
 
       if (ticketsResult.error) {
         setTicketsError(ticketsResult.error);
@@ -239,7 +230,8 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
       setLoading(false);
     };
     loadData();
-  }, [poolId, fetchTickets, fetchWinnings]);
+    return () => { cancelled = true; };
+  }, [poolId, fetchTickets, fetchWinnings, refreshVersion]);
 
   // Retry handlers
   const retryTickets = async () => {
@@ -275,57 +267,33 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
 
   const refreshPool = useCallback(async () => {
     const result = await getPool(poolId);
+    onPoolChanged?.();
     if (result.data) {
       setPool(result.data);
-      setMembers(result.data.pool_members || []);
+    } else {
+      setError(result.error || 'Could not refresh this pool.');
     }
-  }, [poolId]);
+  }, [poolId, onPoolChanged]);
 
   const handleUnarchive = useCallback(async () => {
     setUnarchiving(true);
     const { error: err } = await unarchivePool(poolId);
-    if (!err) {
-      await refreshPool();
-    }
+    if (err) showToast('Could not restore this pool. Please try again.', 'error');
+    else await refreshPool();
     setUnarchiving(false);
     setSettingsOpen(false);
-  }, [poolId, refreshPool]);
+  }, [poolId, refreshPool, showToast]);
 
-  const handleShareInvite = useCallback(async () => {
+  const handleCopyInviteCode = async () => {
     if (!pool?.invite_code) return;
     try {
       await navigator.clipboard.writeText(pool.invite_code);
+      setInfoCopied(true);
+      setTimeout(() => setInfoCopied(false), 2000);
     } catch {
-      const textArea = document.createElement('textarea');
-      textArea.value = pool.invite_code;
-      textArea.style.position = 'fixed';
-      textArea.style.opacity = '0';
-      document.body.appendChild(textArea);
-      textArea.select();
-      try { document.execCommand('copy'); } catch { /* ignore */ }
-      document.body.removeChild(textArea);
+      showToast('Could not copy. Select the invite code and copy it manually.', 'error');
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }, [pool?.invite_code]);
-
-  const handleCopyInviteCode = useCallback(async () => {
-    if (!pool?.invite_code) return;
-    try {
-      await navigator.clipboard.writeText(pool.invite_code);
-    } catch {
-      const textArea = document.createElement('textarea');
-      textArea.value = pool.invite_code;
-      textArea.style.position = 'fixed';
-      textArea.style.opacity = '0';
-      document.body.appendChild(textArea);
-      textArea.select();
-      try { document.execCommand('copy'); } catch { /* ignore */ }
-      document.body.removeChild(textArea);
-    }
-    setInfoCopied(true);
-    setTimeout(() => setInfoCopied(false), 2000);
-  }, [pool?.invite_code]);
+  };
 
   const isCaptain = user?.id === pool?.captain_id;
   const isArchived = pool?.status === 'archived';
@@ -337,7 +305,7 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
   const nextDraw = pool?.game_type ? getNextDrawDate(pool.game_type) : null;
   const schedule = pool?.game_type ? getDrawSchedule(pool.game_type) : null;
   const drawDateFormatted = nextDraw
-    ? nextDraw.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })
+    ? nextDraw.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
     : '';
 
   // Sort members: captain first
@@ -350,12 +318,17 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
   // Group tickets by draw date
   const ticketGroups = groupTicketsByDraw(tickets);
 
+  const pendingWinnings = winnings.some(win => win.prize_amount == null);
   // Total winnings
   const totalWinnings = winnings.reduce((sum, w) => sum + (Number(w.prize_amount) || 0), 0);
 
   // Captain info for Pool Info section
   const captain = members.find(m => m.role === 'captain');
   const captainName = captain?.users?.display_name || captain?.users?.email || 'Unknown';
+
+  if (showInvite && pool?.invite_code) {
+    return <InviteShareScreen poolName={pool.name} inviteCode={pool.invite_code} onClose={() => setShowInvite(false)} />;
+  }
 
   return (
     <FocusTrap onClose={onClose}>
@@ -377,6 +350,7 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
         >
           <button
             onClick={onClose}
+            aria-label="Close pool details"
             className="p-2 rounded-xl text-[#006D77] hover:bg-[#EDF6F9] transition-colors shrink-0"
           >
             <ArrowLeft size={22} />
@@ -418,13 +392,15 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                       transition={{ duration: 0.15 }}
                       className="absolute right-0 top-full mt-1 bg-white rounded-xl shadow-2xl border border-[#FFDDD2] min-w-[180px] z-[51] overflow-hidden"
                     >
-                      <button
-                        onClick={() => { handleShareInvite(); setSettingsOpen(false); }}
-                        className="w-full flex items-center gap-2.5 p-3 text-xs sm:text-sm font-bold text-[#006D77] hover:bg-[#EDF6F9] transition-colors"
-                      >
-                        <Share2 size={16} />
-                        Share Invite Code
-                      </button>
+                      {!isArchived && pool?.invite_code && (
+                        <button
+                          onClick={() => { setShowInvite(true); setSettingsOpen(false); }}
+                          className="w-full flex items-center gap-2.5 p-3 text-xs sm:text-sm font-bold text-[#006D77] hover:bg-[#EDF6F9] transition-colors"
+                        >
+                          <Share2 size={16} />
+                          Share Invite
+                        </button>
+                      )}
                       {!isArchived && (
                         <button
                           onClick={() => { setSettingsOpen(false); setShowArchiveModal(true); }}
@@ -559,28 +535,14 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                       {members.length}
                     </span>
                   </div>
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.97 }}
-                    onClick={handleShareInvite}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] sm:text-xs font-black uppercase tracking-wider transition-colors"
-                    style={{
-                      backgroundColor: copied ? '#006D77' : 'white',
-                      color: copied ? 'white' : '#006D77',
-                    }}
-                  >
-                    {copied ? (
-                      <>
-                        <Check size={12} strokeWidth={3} />
-                        Copied!
-                      </>
-                    ) : (
-                      <>
-                        <Share2 size={12} />
-                        Share Invite
-                      </>
-                    )}
-                  </motion.button>
+                  {!isArchived && pool?.invite_code && (
+                    <button
+                      onClick={() => setShowInvite(true)}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white text-[#006D77] text-xs font-black"
+                    >
+                      <Share2 size={14} /> Share Invite
+                    </button>
+                  )}
                 </div>
 
                 {/* Horizontal scrollable member avatars */}
@@ -620,6 +582,22 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                     </div>
                   ))}
                 </div>
+                {onOpenLedger && (
+                  <>
+                    <button
+                      onClick={() => onOpenLedger()}
+                      className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#006D77] py-3 text-sm font-bold text-white"
+                    >
+                      <ClipboardList size={18} /> Contribution ledger
+                    </button>
+                    <p className="mt-2 text-xs sm:text-sm leading-relaxed text-[#295D60]">
+                      Pay in full and log your payment before each draw’s cutoff.{' '}
+                      {isCaptain
+                        ? 'Before adding a missed entry, verify that you received the full payment for that draw on time.'
+                        : 'Paid on time but forgot to log it? Ask your captain to verify it for that draw.'}
+                    </p>
+                  </>
+                )}
               </motion.div>
 
               {/* Section 3 — Tickets */}
@@ -656,8 +634,8 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                   <div className="bg-white rounded-xl sm:rounded-2xl border border-[#FFDDD2] p-8 text-center">
                     <Camera size={32} className="text-[#83C5BE] mx-auto mb-3" />
                     <p className="font-black text-[#006D77] mb-1">No tickets yet</p>
-                    <p className="text-xs text-[#83C5BE] mb-4">Scan or enter your first ticket to get started</p>
-                    {onScanTicket && pool && (
+                    {!isArchived && <p className="text-xs text-[#83C5BE] mb-4">Scan or enter your first ticket to get started</p>}
+                    {!isArchived && onScanTicket && pool && (
                       <motion.button
                         whileHover={{ scale: 1.02 }}
                         whileTap={{ scale: 0.97 }}
@@ -671,7 +649,7 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                 ) : (
                   <div className="space-y-5">
                     {ticketGroups.map(([drawDate, drawTickets]) => {
-                      const dateObj = new Date(drawDate + 'T12:00:00');
+                      const dateObj = new Date(drawDate + 'T00:00:00Z');
                       const dateLabel = formatDrawDate(dateObj) + ' Draw';
                       const status = pool ? getDrawStatus(drawDate, drawTickets, pool.game_type) : null;
 
@@ -702,7 +680,7 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                           {/* Ticket cards (grouped by slip when applicable) */}
                           <div className="space-y-2.5">
                             {subGroupBySlip(drawTickets).map((group, groupIdx) => {
-                              const isPast = drawDate <= new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+                              const isPast = !!pool && isDrawClosed(pool.game_type, drawDate);
                               const isMultiPlay = group.tickets.length > 1;
 
                               if (isMultiPlay) {
@@ -733,11 +711,6 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                                       <span className="px-2 py-0.5 rounded-full bg-[#EDF6F9] border border-[#FFDDD2] text-[9px] sm:text-[10px] font-black text-[#006D77] uppercase tracking-wider">
                                         Slip &middot; {group.tickets.length} plays
                                       </span>
-                                      {firstTicket.multiplier && firstTicket.multiplier > 1 && (
-                                        <span className="px-1.5 py-0.5 rounded-full bg-[#E29578] text-white text-[9px] sm:text-[10px] font-black">
-                                          x{firstTicket.multiplier}
-                                        </span>
-                                      )}
                                     </div>
 
                                     {/* Number rows — one per play */}
@@ -776,6 +749,11 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                                               >
                                                 {ticket.bonus_number}
                                               </div>
+                                              {ticket.multiplier != null && (
+                                                <span className="text-xs font-bold text-[#006D77]">
+                                                  {isPowerball ? 'Power Play' : `×${ticket.multiplier}`}
+                                                </span>
+                                              )}
                                               {/* Per-play status icon */}
                                               {isPast && ticketIsWinner && <Trophy size={10} className="text-[#10B981] ml-1 shrink-0" />}
                                               {isPast && ticketIsUnchecked && <Clock size={10} className="text-[#E29578] ml-1 shrink-0" />}
@@ -850,9 +828,9 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                                   >
                                     {ticket.bonus_number}
                                   </div>
-                                  {ticket.multiplier && ticket.multiplier > 1 && (
+                                  {ticket.multiplier != null && (
                                     <span className="ml-1 px-1.5 py-0.5 rounded-full bg-[#E29578] text-white text-[9px] sm:text-[10px] font-black">
-                                      x{ticket.multiplier}
+                                      {isPowerball ? 'Power Play' : `×${ticket.multiplier}`}
                                     </span>
                                   )}
                                 </div>
@@ -927,20 +905,32 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                   <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center gap-2">
                       <Trophy size={16} className="text-[#10B981]" />
-                      <h3 className="text-sm sm:text-base font-black text-[#006D77]">Winnings</h3>
+                      <h3 className="text-sm sm:text-base font-black text-[#006D77]">Pool winnings</h3>
                     </div>
                     <span className="text-sm sm:text-base font-black text-[#065F46]">
-                      ${totalWinnings.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      {pendingWinnings ? 'Awaiting verified amounts' : '$' + totalWinnings.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                     </span>
                   </div>
 
                   <div className="space-y-3">
+                    <p className="text-sm font-medium leading-relaxed text-[#295D60]">
+                      Each confirmed payer, including the captain, gets one equal share. Only full payments received before that draw’s cutoff qualify.
+                    </p>
+                    <details className="rounded-xl bg-[#EDF6F9] px-4 text-sm leading-relaxed text-[#295D60]">
+                      <summary className="cursor-pointer py-3 font-bold text-[#006D77]">How do we correct a finalized split?</summary>
+                      <div className="space-y-2 pb-4">
+                        <p>Open the draw’s ledger. If the captain adds a verified on-time payment, two members who paid and hold shares in that draw must approve. The captain and the member being added cannot vote.</p>
+                        <p>If only one reviewer qualifies, their approval is enough. If none qualify or any reviewer flags a dispute, the original shares stay frozen for manual review.</p>
+                        <p>Everyone gets an in-app notice. The ledger tracks revised shares and balance changes. Check previous payouts and settle differences outside the app.</p>
+                      </div>
+                    </details>
                     {winnings.map((win, idx) => {
-                      const prizeAmt = Number(win.prize_amount) || 0;
-                      const perMemberShare = members.length > 0
-                        ? prizeAmt / members.length
-                        : prizeAmt;
-                      const drawDateObj = new Date(win.draw_date + 'T12:00:00');
+                      const share = myShare(win);
+                      const note = splitNote(win);
+                      const needsReview = isCaptain && win.split_status === 'awaiting_confirmation';
+                      // Results are sorted by date. All winning tickets for a draw use the same ledger.
+                      const firstForDraw = winnings[idx - 1]?.draw_date !== win.draw_date;
+                      const drawDateObj = new Date(win.draw_date + 'T00:00:00Z');
 
                       return (
                         <motion.div
@@ -959,21 +949,35 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                                 ? 'bg-[#10B981] text-white'
                                 : 'bg-[#F59E0B] text-white'
                             }`}>
-                              {win.claimed ? 'Claimed' : 'Unclaimed'}
+                              {win.claimed ? 'Prize claim recorded' : 'No claim recorded'}
                             </span>
                           </div>
 
                           <p className="text-2xl sm:text-3xl font-black text-[#065F46] tracking-tight mb-1">
-                            ${prizeAmt.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            {win.prize_amount == null ? 'Prize pending' : '$' + win.prize_amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                           </p>
 
-                          <p className="text-xs sm:text-sm font-bold text-[#065F46]/70 mb-2">
-                            Your share: ${perMemberShare.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                          <p className="text-sm font-bold text-[#065F46] mb-2">
+                            {note ?? (share === null
+                              ? 'Your share is pending verification.'
+                              : win.winning_shares.length === 0
+                                ? 'You have no current share in this draw.'
+                                : 'Your current share of this prize is ' + share.toLocaleString('en-US', { style: 'currency', currency: 'USD' }))}
                           </p>
-
-                          <p className="text-[9px] sm:text-[10px] text-[#065F46]/50 font-bold">
-                            {formatDrawDate(drawDateObj)} Draw
-                          </p>
+                          {onOpenLedger && firstForDraw ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenLedger(win.draw_date)}
+                              className="mb-3 inline-flex items-center gap-2 rounded-xl bg-[#006D77] px-4 py-3 text-sm font-bold text-white"
+                            >
+                              <ClipboardList size={16} aria-hidden="true" />
+                              {needsReview ? 'Review payments' : 'View ledger'} for {formatDrawDate(drawDateObj)}, {drawDateObj.getUTCFullYear()}
+                            </button>
+                          ) : (
+                            <p className="text-xs text-[#065F46] font-bold">
+                              {formatDrawDate(drawDateObj)}, {drawDateObj.getUTCFullYear()} Draw
+                            </p>
+                          )}
                         </motion.div>
                       );
                     })}
@@ -1019,6 +1023,7 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                             </span>
                             <button
                               onClick={handleCopyInviteCode}
+                              aria-label="Copy invite code"
                               className={`p-1.5 rounded-lg transition-colors ${
                                 infoCopied ? 'bg-[#006D77] text-white' : 'text-[#83C5BE] hover:bg-[#EDF6F9]'
                               }`}
@@ -1114,6 +1119,7 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                         Scan Ticket
                       </span>
                       <button
+                        aria-label="Scan ticket"
                         onClick={() => { setFabOpen(false); if (pool) onScanTicket?.({ id: pool.id, name: pool.name, game_type: pool.game_type }); }}
                         className="w-11 h-11 rounded-full bg-[#83C5BE] text-white shadow-lg flex items-center justify-center"
                       >
@@ -1133,6 +1139,7 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
                         Manual Entry
                       </span>
                       <button
+                        aria-label="Manual entry"
                         onClick={() => { setFabOpen(false); if (pool) onManualEntry?.({ id: pool.id, name: pool.name, game_type: pool.game_type }); }}
                         className="w-11 h-11 rounded-full bg-[#006D77] text-white shadow-lg flex items-center justify-center"
                       >
@@ -1146,6 +1153,8 @@ const PoolDetailView: React.FC<PoolDetailViewProps> = ({ poolId, onClose, onScan
               {/* Main FAB button */}
               <motion.button
                 whileTap={{ scale: 0.9 }}
+                aria-label={fabOpen ? 'Close ticket options' : 'Add ticket'}
+                aria-expanded={fabOpen}
                 onClick={() => setFabOpen(!fabOpen)}
                 className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-[#E29578] text-white shadow-lg shadow-[#E29578]/30 flex items-center justify-center"
               >

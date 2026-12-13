@@ -25,10 +25,11 @@ TICKET LAYOUT:
 - Tickets have one or more play rows, labeled A, B, C, D, E (up to 5 plays per slip).
 - Each play row contains a set of main numbers followed by a bonus ball number.
 - Powerball tickets: 5 main numbers (1-69) + 1 Powerball (1-26). The Powerball is often marked "PB" or appears after a gap/separator.
-- Mega Millions tickets: 5 main numbers (1-70) + 1 Mega Ball (1-25). The Mega Ball is often marked "MB" or appears after a gap/separator.
+- Mega Millions tickets: 5 main numbers (1-70) + 1 Mega Ball (1-24). The Mega Ball is often marked "MB" or appears after a gap/separator.
 - Numbers may be printed with leading spaces (e.g., " 7" for single digits).
 - "QP" means Quick Pick — the numbers are still printed, read them.
-- The multiplier (Power Play / Megaplier) is typically shown once for the whole ticket, not per play.
+- Each Mega Millions play has its own printed multiplier (2X, 3X, 4X, 5X or 10X). Read only that row's value. Return null when unclear. Never copy another play's multiplier.
+- For Powerball return 1 only when Power Play was purchased. The actual factor comes from the official draw.
 
 INSTRUCTIONS:
 1. Identify the game type from the ticket header/logo.
@@ -44,7 +45,7 @@ For each play return:
 - gameType: exactly "powerball" or "mega_millions"
 - numbers: array of exactly 5 main numbers (integers)
 - bonusNumber: the Powerball or Mega Ball (single integer)
-- multiplier: Power Play or Megaplier value as integer, or null
+- multiplier: the per-play Mega Millions multiplier, Power Play purchase indicator, or null
 - drawDate: "YYYY-MM-DD" or null if not readable
 
 Return ONLY valid JSON, no markdown, no explanation:

@@ -1,3 +1,4 @@
+import { signOut as endSession } from '../services/auth';
 import { create } from 'zustand';
 import type { User, Activity, Notification } from '../types/database';
 import type { PoolWithMembers } from '../services/pools';
@@ -75,6 +76,7 @@ interface AppState {
   isAuthenticated: boolean;
   isLoading: boolean;
   isOnboarded: boolean;
+  sessionVersion: number;
   // Pools state
   pools: PoolWithMembers[];
   activePool: PoolWithMembers | null;
@@ -105,10 +107,10 @@ interface AppState {
   showToast: (message: string, type?: 'info' | 'success' | 'error') => void;
   // Auth actions
   setUser: (user: User | null) => void;
-  setAuthenticated: (isAuthenticated: boolean) => void;
   setLoading: (isLoading: boolean) => void;
   setOnboarded: (isOnboarded: boolean) => void;
   logout: () => void;
+  signOut: () => Promise<boolean>;
   // Pool actions
   setPools: (pools: PoolWithMembers[]) => void;
   setActivePool: (pool: PoolWithMembers | null) => void;
@@ -150,8 +152,12 @@ interface AppState {
 
 let _toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-export const useStore = create<AppState>((set, get) => ({
-  // Initial state
+let notificationRefresh: ReturnType<typeof setTimeout> | undefined;
+let notificationListener = 0;
+let notificationLoad = 0;
+
+// Session expiry and a sign-in in a second tab can both bypass explicit logout.
+const initialAccount = () => ({
   user: null,
   isAuthenticated: false,
   isLoading: true,
@@ -174,8 +180,12 @@ export const useStore = create<AppState>((set, get) => ({
   notifications: [],
   unreadCount: 0,
   notificationsLoading: false,
-  // Toast
   toast: null,
+});
+
+export const useStore = create<AppState>((set, get) => ({
+  ...initialAccount(),
+  sessionVersion: 0,
   showToast: (message, type = 'info') => {
     if (_toastTimer) clearTimeout(_toastTimer);
     set({ toast: { message, type } });
@@ -185,40 +195,37 @@ export const useStore = create<AppState>((set, get) => ({
     }, 3000);
   },
   // Auth actions
-  setUser: (user) => set({ 
-    user, 
-    isAuthenticated: !!user,
-    isOnboarded: user?.onboarding_completed ?? false,
-  }),
-  setAuthenticated: (isAuthenticated) => set({ isAuthenticated }),
-  setLoading: (isLoading) => set({ isLoading }),
-  setOnboarded: (isOnboarded) => {
-    set({ isOnboarded });
-  },
-  logout: () => {
-    unsubscribeFromNotifications();
+  setUser: (user) => {
+    const previous = get();
+    const changed = previous.user?.id !== user?.id;
+    if (changed) {
+      previous.stopNotificationListener();
+      if (_toastTimer) clearTimeout(_toastTimer);
+    }
     set({
-      user: null,
-      isAuthenticated: false,
-      isOnboarded: false,
-      pools: [],
-      activePool: null,
-      friends: [],
-      pendingRequests: [],
-      sentRequests: [],
-      friendsLoading: false,
-      activities: [],
-      activitiesLoading: false,
-      mutualPools: [],
-      mutualPoolsLoading: false,
-      sharedWealth: 0,
-      sharedWealthLoading: false,
-      syndicates: [],
-      syndicatesLoading: false,
-      notifications: [],
-      unreadCount: 0,
-      notificationsLoading: false,
+      ...(changed ? { ...initialAccount(), isLoading: false } : {}),
+      sessionVersion: previous.sessionVersion + Number(changed),
+      user,
+      isAuthenticated: !!user,
+      isOnboarded: user?.onboarding_completed ?? false,
     });
+  },
+  setLoading: (isLoading) => set({ isLoading }),
+  setOnboarded: (isOnboarded) => set(({ user }) => user ? {
+    user: { ...user, onboarding_completed: isOnboarded },
+    isOnboarded,
+  } : {}),
+  logout: () => get().setUser(null),
+  signOut: async () => {
+    const version = get().sessionVersion;
+    const { error } = await endSession();
+    if (get().sessionVersion !== version) return !get().user;
+    if (error) {
+      get().showToast('Could not sign out. Check your connection and try again.', 'error');
+      return false;
+    }
+    get().logout();
+    return true;
   },
   // Pool actions
   setPools: (pools) => set({ pools }),
@@ -240,8 +247,11 @@ export const useStore = create<AppState>((set, get) => ({
   })),
   // Friends actions
   fetchFriends: async (userId) => {
+    if (get().user?.id !== userId) return;
+    const version = get().sessionVersion;
     set({ friendsLoading: true });
     const { data, error } = await friendsService.getFriends(userId);
+    if (get().sessionVersion !== version) return;
     set({
       friends: data || [],
       friendsLoading: false,
@@ -251,19 +261,27 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
   fetchPendingRequests: async (userId) => {
+    if (get().user?.id !== userId) return;
+    const version = get().sessionVersion;
     const { data, error } = await friendsService.getPendingRequests(userId);
+    if (get().sessionVersion !== version) return;
     if (!error) {
       set({ pendingRequests: data || [] });
     }
   },
   fetchSentRequests: async (userId) => {
+    if (get().user?.id !== userId) return;
+    const version = get().sessionVersion;
     const { data, error } = await friendsService.getSentRequests(userId);
+    if (get().sessionVersion !== version) return;
     if (!error) {
       set({ sentRequests: data || [] });
     }
   },
   sendFriendRequest: async (userId, friendId) => {
+    const version = get().sessionVersion;
     const { data, error } = await friendsService.sendFriendRequest(userId, friendId);
+    if (get().sessionVersion !== version) return { error: 'Account changed.' };
     if (!error && data) {
       if (data.status === 'accepted') {
         get().fetchFriends(userId);
@@ -273,7 +291,9 @@ export const useStore = create<AppState>((set, get) => ({
     return { error };
   },
   acceptFriendRequest: async (friendshipId, userId) => {
+    const version = get().sessionVersion;
     const { error } = await friendsService.acceptFriendRequest(friendshipId);
+    if (get().sessionVersion !== version) return { error: 'Account changed.' };
     if (!error) {
       get().fetchFriends(userId);
       get().fetchPendingRequests(userId);
@@ -281,7 +301,9 @@ export const useStore = create<AppState>((set, get) => ({
     return { error };
   },
   declineFriendRequest: async (friendshipId, userId) => {
+    const version = get().sessionVersion;
     const { error } = await friendsService.declineFriendRequest(friendshipId);
+    if (get().sessionVersion !== version) return { error: 'Account changed.' };
     if (!error) {
       set((state) => ({
         pendingRequests: state.pendingRequests.filter((r) => r.id !== friendshipId),
@@ -290,7 +312,9 @@ export const useStore = create<AppState>((set, get) => ({
     return { error };
   },
   removeFriend: async (friendshipId, userId) => {
+    const version = get().sessionVersion;
     const { error } = await friendsService.removeFriend(friendshipId);
+    if (get().sessionVersion !== version) return { error: 'Account changed.' };
     if (!error) {
       set((state) => ({
         friends: state.friends.filter((f) => f.id !== friendshipId),
@@ -300,12 +324,15 @@ export const useStore = create<AppState>((set, get) => ({
   },
   // Activity feed actions
   fetchFriendActivity: async (userId) => {
+    if (get().user?.id !== userId) return;
+    const version = get().sessionVersion;
     set({ activitiesLoading: true });
     const state = get();
     const friendIds = state.friends.map((f) => f.userId);
     const allIds = [userId, ...friendIds];
 
     const { data, error } = await friendsService.getFriendActivity(allIds);
+    if (get().sessionVersion !== version) return;
 
     if (error || !data) {
       set({ activities: [], activitiesLoading: false });
@@ -348,9 +375,12 @@ export const useStore = create<AppState>((set, get) => ({
   },
   // Mutual pools actions
   fetchMutualPools: async (userId) => {
+    if (get().user?.id !== userId) return;
+    const version = get().sessionVersion;
     set({ mutualPoolsLoading: true });
     const friendIds = get().friends.map((f) => f.userId);
     const { data, error } = await friendsService.getPoolsWithFriendCounts(userId, friendIds);
+    if (get().sessionVersion !== version) return;
 
     if (error) {
       console.error('Failed to fetch mutual pools:', error);
@@ -360,8 +390,11 @@ export const useStore = create<AppState>((set, get) => ({
   },
   // Shared wealth actions
   fetchSharedWealth: async (userId) => {
+    if (get().user?.id !== userId) return;
+    const version = get().sessionVersion;
     set({ sharedWealthLoading: true });
     const { data, error } = await friendsService.getSharedWealth(userId);
+    if (get().sessionVersion !== version) return;
 
     if (error) {
       console.error('Failed to fetch shared wealth:', error);
@@ -371,15 +404,20 @@ export const useStore = create<AppState>((set, get) => ({
   },
   // Syndicates actions
   fetchSyndicates: async (userId) => {
+    if (get().user?.id !== userId) return;
+    const version = get().sessionVersion;
     set({ syndicatesLoading: true });
     const { data, error } = await syndicatesService.getUserSyndicates(userId);
+    if (get().sessionVersion !== version) return;
     set({ syndicates: data || [], syndicatesLoading: false });
     if (error) {
       console.error('Failed to fetch syndicates:', error);
     }
   },
   createSyndicate: async (name, userId, description?, color?, emoji?) => {
+    const version = get().sessionVersion;
     const { data, error } = await syndicatesService.createSyndicate(name, userId, description, color, emoji);
+    if (get().sessionVersion !== version) return { data: null, error: 'Account changed.' };
     if (!error && data) {
       // Add the new syndicate to the list with owner flag
       set((state) => ({
@@ -389,7 +427,9 @@ export const useStore = create<AppState>((set, get) => ({
     return { data, error };
   },
   deleteSyndicate: async (syndicateId) => {
+    const version = get().sessionVersion;
     const { error } = await syndicatesService.deleteSyndicate(syndicateId);
+    if (get().sessionVersion !== version) return { error: 'Account changed.' };
     if (!error) {
       set((state) => ({
         syndicates: state.syndicates.filter((s) => s.id !== syndicateId),
@@ -398,7 +438,9 @@ export const useStore = create<AppState>((set, get) => ({
     return { error };
   },
   addSyndicateMember: async (syndicateId, userId, currentUserId) => {
+    const version = get().sessionVersion;
     const { error } = await syndicatesService.addMemberToSyndicate(syndicateId, userId, currentUserId);
+    if (get().sessionVersion !== version) return { error: 'Account changed.' };
     if (!error) {
       // Refetch to get updated member list and count
       get().fetchSyndicates(currentUserId);
@@ -406,14 +448,18 @@ export const useStore = create<AppState>((set, get) => ({
     return { error };
   },
   removeSyndicateMember: async (syndicateId, userId, currentUserId) => {
+    const version = get().sessionVersion;
     const { error } = await syndicatesService.removeMemberFromSyndicate(syndicateId, userId);
+    if (get().sessionVersion !== version) return { error: 'Account changed.' };
     if (!error) {
       get().fetchSyndicates(currentUserId);
     }
     return { error };
   },
   leaveSyndicate: async (syndicateId, userId) => {
+    const version = get().sessionVersion;
     const { error } = await syndicatesService.leaveSyndicate(syndicateId, userId);
+    if (get().sessionVersion !== version) return { error: 'Account changed.' };
     if (!error) {
       set((state) => ({
         syndicates: state.syndicates.filter((s) => s.id !== syndicateId),
@@ -425,70 +471,95 @@ export const useStore = create<AppState>((set, get) => ({
   setWinnerAlert: (showWinnerAlert) => set({ showWinnerAlert }),
   triggerWinnerAlert: () => {
     set({ showWinnerAlert: true });
-    setTimeout(() => set({ showWinnerAlert: false }), 5000);
+    const version = get().sessionVersion;
+    setTimeout(() => {
+      if (get().sessionVersion === version) set({ showWinnerAlert: false });
+    }, 5000);
   },
   setNotifications: (notifications) => set({
     notifications,
     unreadCount: notifications.filter((n) => !n.read).length,
   }),
   loadNotifications: async (userId) => {
+    if (get().user?.id !== userId) return;
+    const request = ++notificationLoad;
+    const before = get().notifications;
     set({ notificationsLoading: true });
-    const [notifResult, countResult] = await Promise.all([
+    const [page, count] = await Promise.all([
       fetchNotificationsApi(userId),
       getUnreadCountApi(userId),
     ]);
+    if (request !== notificationLoad) return;
+    // A newer event or local mutation won the race with our snapshot.
+    if (get().notifications !== before) {
+      await get().loadNotifications(userId);
+      return;
+    }
     set({
-      notifications: notifResult.data || [],
-      unreadCount: countResult.count ?? 0,
+      notifications: page.data ?? before,
+      unreadCount: count.error ? get().unreadCount : count.count,
       notificationsLoading: false,
     });
-    if (notifResult.error) {
-      console.error('Failed to fetch notifications:', notifResult.error);
-    }
-    if (countResult.error) {
-      console.error('Failed to fetch unread count:', countResult.error);
-    }
+    if (page.error || count.error) get().showToast('Could not refresh notifications.', 'error');
   },
   startNotificationListener: (userId) => {
+    if (get().user?.id !== userId) return;
+    const listener = ++notificationListener;
+    const current = () => listener === notificationListener && get().user?.id === userId;
+    // The page contains only the latest notifications. Reconcile changes outside
+    // it with the server, coalescing bursts such as "mark all read" in another tab.
+    const refresh = () => {
+      clearTimeout(notificationRefresh);
+      notificationRefresh = setTimeout(() => {
+        if (current()) void get().loadNotifications(userId);
+      }, 150);
+    };
+    const apply = (row: Notification, inserted: boolean) => {
+      if (!current() || (row.user_id && row.user_id !== userId)) return;
+      const existing = get().notifications.find(n => n.id === row.id);
+      if (inserted && (existing || !row.user_id)) return;
+      if (!existing && !inserted) {
+        refresh();
+        return;
+      }
+      const delta = Number(!row.read) - Number(existing?.read === false);
+      set(state => ({
+        notifications: existing
+          ? state.notifications.map(n => n.id === row.id ? row : n)
+          : [row, ...state.notifications],
+        unreadCount: Math.max(0, state.unreadCount + delta),
+      }));
+    };
     subscribeToNotifications(
       userId,
-      (payload) => {
-        const newNotif = payload.new as Notification;
-        set((state) => ({
-          notifications: [newNotif, ...state.notifications],
-          unreadCount: newNotif.read ? state.unreadCount : state.unreadCount + 1,
+      payload => apply(payload.new, true),
+      payload => apply(payload.new, false),
+      payload => {
+        if (!current()) return;
+        const id = payload.old.id;
+        const existing = get().notifications.find(n => n.id === id);
+        if (!existing) {
+          refresh();
+          return;
+        }
+        set(state => ({
+          notifications: state.notifications.filter(n => n.id !== id),
+          unreadCount: Math.max(0, state.unreadCount - Number(!existing.read)),
         }));
       },
-      (payload) => {
-        const updated = payload.new as Notification;
-        set((state) => {
-          const newNotifications = state.notifications.map((n) =>
-            n.id === updated.id ? updated : n
-          );
-          return {
-            notifications: newNotifications,
-            unreadCount: newNotifications.filter((n) => !n.read).length,
-          };
-        });
-      },
-      (payload) => {
-        const old = payload.old as { id: string };
-        set((state) => {
-          const existing = state.notifications.find((n) => n.id === old.id);
-          const wasUnread = existing && !existing.read;
-          return {
-            notifications: state.notifications.filter((n) => n.id !== old.id),
-            unreadCount: wasUnread ? Math.max(0, state.unreadCount - 1) : state.unreadCount,
-          };
-        });
-      }
+      () => { if (current()) refresh(); }
     );
   },
   stopNotificationListener: () => {
+    ++notificationListener;
+    ++notificationLoad;
+    clearTimeout(notificationRefresh);
     unsubscribeFromNotifications();
   },
   markNotificationRead: async (notificationId) => {
+    const version = get().sessionVersion;
     const { error } = await markAsRead(notificationId);
+    if (get().sessionVersion !== version) return;
     if (error) {
       console.error('Failed to mark notification as read:', error);
       return;
@@ -505,7 +576,9 @@ export const useStore = create<AppState>((set, get) => ({
     });
   },
   markAllNotificationsRead: async (userId) => {
+    const version = get().sessionVersion;
     const { error } = await markAllAsRead(userId);
+    if (get().sessionVersion !== version) return;
     if (error) {
       console.error('Failed to mark all notifications as read:', error);
       return;
@@ -516,7 +589,9 @@ export const useStore = create<AppState>((set, get) => ({
     }));
   },
   removeNotification: async (notificationId) => {
+    const version = get().sessionVersion;
     const { error } = await deleteNotification(notificationId);
+    if (get().sessionVersion !== version) return;
     if (error) {
       console.error('Failed to delete notification:', error);
       return;

@@ -3,54 +3,20 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Mail, Clock, ChevronDown, CheckCircle, MessageSquare, HelpCircle, Send } from 'lucide-react';
 import Header from './Header';
 import Footer from './Footer';
+import { poolFAQs } from './FAQ';
 import { supabase } from '../../lib/supabase';
 
 interface ContactPageProps {
   onBack: () => void;
 }
 
-interface FAQItem {
-  category: string;
-  question: string;
-  answer: string;
-}
-
-const FAQS: FAQItem[] = [
+const FAQS = [
   {
     category: 'Getting Started',
     question: 'How do I create a lottery pool?',
-    answer: 'After signing up, tap "Create Pool" from the dashboard. Give your pool a name, set your contribution amount, and invite friends via a unique share link. It takes less than a minute to get started!'
+    answer: 'After signing up, tap “Create Pool” on the dashboard. Give your pool a name, choose a game and set your contribution amount.'
   },
-  {
-    category: 'Getting Started',
-    question: 'How do I invite people to my pool?',
-    answer: 'Once your pool is created, you\'ll get a unique invite link. Share it via text, email, or any messaging app. When someone clicks the link, they can join your pool instantly—no complicated signup required.'
-  },
-  {
-    category: 'Tickets & Scanning',
-    question: 'How does ticket scanning work?',
-    answer: 'Open the app, tap the scan icon, and take a photo of your lottery ticket. Our OCR technology reads the numbers automatically and adds them to your pool. Works with Powerball, Mega Millions, and most major lotteries.'
-  },
-  {
-    category: 'Winnings & Money',
-    question: 'Do you take a cut of winnings?',
-    answer: 'Absolutely not! We\'re a subscription-based service. When your pool wins, 100% of the winnings go to you and your members. We never touch your prize money.'
-  },
-  {
-    category: 'Winnings & Money',
-    question: 'How are winnings distributed?',
-    answer: 'Winnings are split based on each member\'s contribution percentage. If you contributed 20% of the pool, you get 20% of any winnings. The app tracks everything transparently so there\'s never any confusion.'
-  },
-  {
-    category: 'Security & Legal',
-    question: 'Is Shane\'s Retirement Fund legal?',
-    answer: 'Yes! We\'re a pool management tool, not a gambling operator. We don\'t sell tickets or handle lottery purchases. We simply help you organize and track your pool\'s activities transparently.'
-  },
-  {
-    category: 'Security & Legal',
-    question: 'Is my data secure?',
-    answer: 'Security is our top priority. We use industry-standard encryption for all data transmission and storage. Your personal information is never sold or shared with third parties.'
-  }
+  ...poolFAQs
 ];
 
 const FaqSection: React.FC = () => {
@@ -76,6 +42,7 @@ const FaqSection: React.FC = () => {
             }`}
           >
             <button
+              aria-expanded={openIndex === idx}
               onClick={() => setOpenIndex(openIndex === idx ? null : idx)}
               className="w-full flex items-center justify-between px-5 sm:px-8 py-4 sm:py-6 text-left"
             >
@@ -273,7 +240,6 @@ const SupportForm: React.FC = () => {
           >
             <option>General Question</option>
             <option>Technical Support</option>
-            <option>Billing Question</option>
             <option>Feature Request</option>
             <option>Bug Report</option>
             <option>Other</option>
@@ -332,9 +298,9 @@ const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
         <div className="absolute bottom-[-10%] left-[-20%] w-[50%] h-[50%] bg-[#006D77]/5 blur-[120px] rounded-full" />
       </div>
 
-      <Header onScrollToSignup={() => {}} />
+      <Header />
 
-      <main className="py-12 sm:py-16 md:py-20">
+      <main className="pt-24 pb-12 sm:pt-28 sm:pb-16">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Back Button */}
           <motion.button

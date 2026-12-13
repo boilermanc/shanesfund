@@ -16,7 +16,7 @@ const EmailLogs: React.FC = () => {
   const { isDark } = useAdminTheme();
   const [logs, setLogs] = useState<EmailLog[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<EmailLog['status'] | ''>('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -98,7 +98,7 @@ const EmailLogs: React.FC = () => {
           <div className="relative">
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => setStatusFilter(e.target.value as EmailLog['status'] | '')}
               className={`px-2.5 py-1.5 ${t.inputBg} border ${t.inputBorder} rounded-md ${t.inputText} text-xs appearance-none pr-7 focus:outline-none focus:ring-1 focus:ring-emerald-600`}
             >
               <option value="">All</option>

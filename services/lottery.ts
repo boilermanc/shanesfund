@@ -1,4 +1,5 @@
-// services/lottery.ts
+import { isValidDraw } from '../supabase/functions/_shared/gameRules.ts';
+export { getNextDrawDateKey as getNextDrawDate } from '../utils/drawSchedule';
 // Service functions for lottery draw data
 import { supabase } from '../lib/supabase';
 export interface LotteryDraw {
@@ -8,7 +9,9 @@ export interface LotteryDraw {
   winning_numbers: number[];
   bonus_number: number;
   multiplier: number | null;
-  jackpot_amount: number | null;
+  needs_review?: boolean;
+  estimate?: number | null;
+  estimate_updated_at?: string;
   created_at: string;
   updated_at?: string;
 }
@@ -36,7 +39,7 @@ async function fetchLatestFromNYOpenData(): Promise<{
       if (Array.isArray(pbData) && pbData.length > 0) {
         const r = pbData[0];
         const parts = r.winning_numbers.trim().split(/\s+/).map(Number);
-        if (parts.length >= 6) {
+        if (parts.length === 6) {
           results.powerball = {
             id: `ny-pb-${r.draw_date}`,
             game_type: 'powerball',
@@ -44,7 +47,7 @@ async function fetchLatestFromNYOpenData(): Promise<{
             winning_numbers: parts.slice(0, 5),
             bonus_number: parts[5],
             multiplier: r.multiplier ? parseInt(r.multiplier, 10) : null,
-            jackpot_amount: null,
+
             created_at: new Date().toISOString(),
           };
         }
@@ -61,9 +64,9 @@ async function fetchLatestFromNYOpenData(): Promise<{
           game_type: 'mega_millions',
           draw_date: r.draw_date.split('T')[0],
           winning_numbers: parts,
-          bonus_number: parseInt(r.mega_ball, 10),
+          bonus_number: Number(r.mega_ball),
           multiplier: r.multiplier ? parseInt(r.multiplier, 10) : null,
-          jackpot_amount: null,
+
           created_at: new Date().toISOString(),
         };
       }
@@ -73,16 +76,13 @@ async function fetchLatestFromNYOpenData(): Promise<{
   }
   return results;
 }
-// Pick whichever draw has the newer draw_date. Ties go to the first arg
-// (Supabase, which typically has jackpot data).
-function pickNewerDraw(
-  a: LotteryDraw | null,
-  b: LotteryDraw | null
-): LotteryDraw | null {
-  if (!a) return b;
-  if (!b) return a;
-  if (new Date(b.draw_date) > new Date(a.draw_date)) return b;
-  return a;
+function validated(draw: LotteryDraw | null): draw is LotteryDraw {
+  return !!draw && !draw.needs_review && isValidDraw(draw.game_type, draw.draw_date, draw.winning_numbers, draw.bonus_number);
+}
+
+function pickNewerDraw(stored: LotteryDraw | null, external: LotteryDraw | null) {
+  if (validated(external) && (!stored || external.draw_date > stored.draw_date)) return external;
+  return validated(stored) ? stored : null;
 }
 
 export async function getLatestDraws(): Promise<{
@@ -91,7 +91,7 @@ export async function getLatestDraws(): Promise<{
 }> {
   // Fetch from BOTH Supabase and NY Open Data API in parallel so we always
   // show the freshest results even if the cron job hasn't run yet.
-  const [pbResult, mmResult, apiResults] = await Promise.all([
+  const [pbResult, mmResult, apiResults, estimates] = await Promise.all([
     supabase
       .from('lottery_draws')
       .select('*')
@@ -107,6 +107,7 @@ export async function getLatestDraws(): Promise<{
       .limit(1)
       .maybeSingle(),
     fetchLatestFromNYOpenData(),
+    supabase.from('jackpot_estimates').select('game_type,amount,updated_at'),
   ]);
   if (pbResult.error) {
     console.error('Error fetching Powerball:', pbResult.error);
@@ -115,15 +116,16 @@ export async function getLatestDraws(): Promise<{
     console.error('Error fetching Mega Millions:', mmResult.error);
   }
 
-  const sbPowerball = pbResult.data as LotteryDraw | null;
-  const sbMegaMillions = mmResult.data as LotteryDraw | null;
-
-  // Use whichever source has the more recent draw for each game.
-  // Jackpot amounts come from Supabase (populated by the update-jackpots
-  // edge function/cron) — a browser-side fetch is blocked by CORS.
-  const powerball = pickNewerDraw(sbPowerball, apiResults.powerball);
-  const megaMillions = pickNewerDraw(sbMegaMillions, apiResults.megaMillions);
-
+  // Never let the external fallback override a stored review hold.
+  const powerball = pbResult.error ? null : pickNewerDraw(pbResult.data, apiResults.powerball);
+  const megaMillions = mmResult.error ? null : pickNewerDraw(mmResult.data, apiResults.megaMillions);
+  for (const estimate of estimates.data ?? []) {
+    const draw = estimate.game_type === 'powerball' ? powerball : megaMillions;
+    if (draw) {
+      draw.estimate = estimate.amount;
+      draw.estimate_updated_at = estimate.updated_at;
+    }
+  }
   return { powerball, megaMillions };
 }
 export async function getDrawHistory(
@@ -138,9 +140,9 @@ export async function getDrawHistory(
     .limit(limit);
   if (error) {
     console.error('Error fetching history:', error);
-    return [];
+    throw error;
   }
-  return data as LotteryDraw[];
+  return (data ?? []).filter(validated);
 }
 // Fetch draws by specific dates for a game type (used by ticket checker)
 export async function getDrawsByDates(
@@ -148,16 +150,14 @@ export async function getDrawsByDates(
   dates: string[]
 ): Promise<LotteryDraw[]> {
   if (dates.length === 0) return [];
-  const { data, error } = await supabase
-    .from('lottery_draws')
-    .select('*')
-    .eq('game_type', gameType)
-    .in('draw_date', dates);
-  if (error) {
-    console.error('Error fetching draws by dates:', error);
-    return [];
+  const draws: LotteryDraw[] = [];
+  for (let i = 0; i < dates.length; i += 100) {
+    const { data, error } = await supabase.from('lottery_draws').select('*')
+      .eq('game_type', gameType).in('draw_date', dates.slice(i, i + 100));
+    if (error) throw error;
+    draws.push(...(data ?? []));
   }
-  return data as LotteryDraw[];
+  return draws;
 }
 
 export function formatJackpot(amount: number | null): string {
@@ -178,25 +178,6 @@ export function formatDrawDate(dateString: string): string {
     day: 'numeric',
   });
 }
-export function getNextDrawDate(gameType: 'powerball' | 'mega_millions'): string {
-  const now = new Date();
-  // Powerball: Mon(1), Wed(3), Sat(6); Mega Millions: Tue(2), Fri(5)
-  const drawDays = gameType === 'powerball' ? [1, 3, 6] : [2, 5];
-
-  for (let i = 0; i <= 7; i++) {
-    const check = new Date(now);
-    check.setDate(now.getDate() + i);
-    if (drawDays.includes(check.getDay())) {
-      const y = check.getFullYear();
-      const m = String(check.getMonth() + 1).padStart(2, '0');
-      const d = String(check.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    }
-  }
-
-  return now.toISOString().split('T')[0];
-}
-
 export function formatTimeAgo(dateString: string | undefined | null): string {
   if (!dateString) return '';
   const now = Date.now();

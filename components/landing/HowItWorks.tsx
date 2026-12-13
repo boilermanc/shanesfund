@@ -14,7 +14,7 @@ const steps = [
     icon: <Users size={28} />,
     number: '02',
     title: 'Add Members',
-    description: 'Share a simple invite link. Friends and family join with one tap.',
+    description: 'Invite your group. To share in a win, each member must pay in full before that draw’s cutoff.',
     color: 'from-[#83C5BE] to-[#FFDDD2]'
   },
   {
@@ -28,7 +28,7 @@ const steps = [
     icon: <Trophy size={28} />,
     number: '04',
     title: 'Win Together',
-    description: 'Auto-check results after every draw. We calculate everyone\'s share.',
+    description: 'After the captain reviews payments, the app splits winnings equally among confirmed payers for that draw.',
     color: 'from-[#E29578] to-[#006D77]'
   }
 ];
@@ -49,7 +49,7 @@ const HowItWorks: React.FC = () => {
             How It Works
           </h2>
           <p className="text-base sm:text-lg text-[#006D77]/70 font-medium max-w-2xl mx-auto">
-            Managing a lottery pool has never been easier. Four simple steps to better odds.
+            From the first invite to the next draw, everyone can follow along.
           </p>
         </motion.div>
 

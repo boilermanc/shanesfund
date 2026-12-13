@@ -1,3 +1,5 @@
+import { getEasternDateKey } from '../utils/drawSchedule';
+import { MULTIPLIERS, type Jurisdiction } from '../supabase/functions/_shared/gameRules.ts';
 import { supabase } from '../lib/supabase';
 import type { Ticket, InsertTables, UpdateTables } from '../types/database';
 import {
@@ -110,12 +112,14 @@ export const addTicket = async (
 ): Promise<{ data: Ticket | null; error: string | null }> => {
   try {
     // Check if pool is archived — block ticket creation
-    const { data: poolData } = await supabase
+    const { data: poolData, error: poolError } = await supabase
       .from('pools')
-      .select('status')
+      .select('status, game_type')
       .eq('id', ticket.pool_id)
       .single();
-    if (poolData?.status === 'archived') {
+    if (poolError || !poolData) return { data: null, error: 'Could not verify pool. Please try again.' };
+    poolGameType = poolData.game_type ?? poolGameType;
+    if (poolData.status === 'archived') {
       return { data: null, error: 'This pool is archived. No new tickets can be added.' };
     }
 
@@ -138,12 +142,9 @@ export const addTicket = async (
     }
 
     // Validate draw date hasn't passed
-    if (ticket.draw_date) {
-      const drawCheck = validateDrawDate(ticket.game_type, ticket.draw_date);
-      if (!drawCheck.valid) {
-        return { data: null, error: drawCheck.error! };
-      }
-    }
+    const drawCheck = validateDrawDate(ticket.game_type, ticket.draw_date);
+    if (!drawCheck.valid) return { data: null, error: drawCheck.error! };
+    if (!validMultiplier(ticket.game_type, ticket.multiplier)) return { data: null, error: 'Check the multiplier.' };
 
     // Check for duplicate ticket in the same pool + draw date
     if (ticket.draw_date) {
@@ -172,12 +173,12 @@ export const addTicket = async (
       return { data: null, error: error.message };
     }
     // Fire-and-forget activity log + pool notification
-    supabase.from('activity_log').insert({
+    void Promise.resolve(supabase.from('activity_log').insert({
       user_id: ticket.entered_by,
       pool_id: ticket.pool_id,
       action: 'ticket_scanned',
       details: { entry_method: ticket.entry_method },
-    }).then(({ error }) => { if (error) console.error('[addTicket] activity log failed:', error.message); })
+    })).then(({ error }) => { if (error) console.error('[addTicket] activity log failed:', error.message); })
       .catch(err => console.error('[addTicket] activity log failed:', err));
     notifyPoolOfNewTicket(ticket.pool_id, ticket.entered_by, 1);
     return { data, error: null };
@@ -186,7 +187,12 @@ export const addTicket = async (
   }
 };
 // Add multiple plays from a single physical ticket slip
+function validMultiplier(game: string, value?: number | null) {
+  return value == null || (game === 'powerball' ? value === 1 : MULTIPLIERS.includes(value));
+}
+
 interface BatchPlay {
+  multiplier: number | null;
   numbers: number[];
   bonus_number: number;
 }
@@ -195,7 +201,7 @@ interface BatchTicketParams {
   pool_id: string;
   game_type: 'powerball' | 'mega_millions';
   draw_date: string;
-  multiplier: number | null;
+  jurisdiction: Jurisdiction;
   entered_by: string;
   entry_method: 'scan' | 'manual';
   plays: BatchPlay[];
@@ -211,12 +217,14 @@ export const addTicketBatch = async (
     }
 
     // Check if pool is archived
-    const { data: poolData } = await supabase
+    const { data: poolData, error: poolError } = await supabase
       .from('pools')
-      .select('status')
+      .select('status, game_type')
       .eq('id', params.pool_id)
       .single();
-    if (poolData?.status === 'archived') {
+    if (poolError || !poolData) return { data: null, error: 'Could not verify pool. Please try again.' };
+    poolGameType = poolData.game_type ?? poolGameType;
+    if (poolData.status === 'archived') {
       return { data: null, error: 'This pool is archived. No new tickets can be added.' };
     }
 
@@ -229,12 +237,8 @@ export const addTicketBatch = async (
     }
 
     // Validate draw date
-    if (params.draw_date) {
-      const drawCheck = validateDrawDate(params.game_type, params.draw_date);
-      if (!drawCheck.valid) {
-        return { data: null, error: drawCheck.error! };
-      }
-    }
+    const drawCheck = validateDrawDate(params.game_type, params.draw_date);
+    if (!drawCheck.valid) return { data: null, error: drawCheck.error! };
 
     // Validate each play's numbers
     for (let i = 0; i < params.plays.length; i++) {
@@ -242,6 +246,9 @@ export const addTicketBatch = async (
       const label = params.plays.length > 1
         ? `Play ${String.fromCharCode(65 + i)}: `
         : '';
+      if (!validMultiplier(params.game_type, play.multiplier)) {
+        return { data: null, error: label + 'Check the multiplier.' };
+      }
       const numbersCheck = validateNumbers(
         params.game_type,
         play.numbers,
@@ -296,7 +303,8 @@ export const addTicketBatch = async (
       pool_id: params.pool_id,
       game_type: params.game_type,
       draw_date: params.draw_date,
-      multiplier: params.multiplier,
+      multiplier: play.multiplier,
+      jurisdiction: params.jurisdiction,
       entered_by: params.entered_by,
       entry_method: params.entry_method,
       numbers: play.numbers,
@@ -314,12 +322,12 @@ export const addTicketBatch = async (
     }
 
     // Fire-and-forget activity log + pool notification
-    supabase.from('activity_log').insert({
+    void Promise.resolve(supabase.from('activity_log').insert({
       user_id: params.entered_by,
       pool_id: params.pool_id,
       action: 'ticket_scanned',
       details: { entry_method: params.entry_method, play_count: params.plays.length },
-    }).then(({ error }) => { if (error) console.error('[addTicketBatch] activity log failed:', error.message); })
+    })).then(({ error }) => { if (error) console.error('[addTicketBatch] activity log failed:', error.message); })
       .catch(err => console.error('[addTicketBatch] activity log failed:', err));
     notifyPoolOfNewTicket(params.pool_id, params.entered_by, params.plays.length);
 
@@ -419,35 +427,18 @@ export const getUncheckedTickets = async (
   poolId: string
 ): Promise<{ data: Ticket[] | null; error: string | null }> => {
   try {
-    const { data, error } = await supabase
-      .from('tickets')
-      .select('*')
-      .eq('pool_id', poolId)
-      .eq('checked', false)
-      .lte('draw_date', new Date().toISOString().split('T')[0]);
-    if (error) {
-      return { data: null, error: error.message };
+    const rows: Ticket[] = [];
+    const today = getEasternDateKey();
+    while (true) {
+      let query = supabase.from('tickets').select('*').eq('pool_id', poolId)
+        .eq('checked', false).lte('draw_date', today).order('id').limit(500);
+      if (rows.length) query = query.gt('id', rows[rows.length - 1].id);
+      const { data, error } = await query;
+      if (error) return { data: null, error: error.message };
+      rows.push(...data);
+      if (data.length < 500) return { data: rows, error: null };
     }
-    return { data, error: null };
   } catch (err) {
     return { data: null, error: 'An unexpected error occurred' };
-  }
-};
-// Mark ticket as checked
-export const markTicketChecked = async (
-  ticketId: string,
-  isWinner: boolean
-): Promise<{ error: string | null }> => {
-  try {
-    const { error } = await supabase
-      .from('tickets')
-      .update({ checked: true, is_winner: isWinner })
-      .eq('id', ticketId);
-    if (error) {
-      return { error: error.message };
-    }
-    return { error: null };
-  } catch (err) {
-    return { error: 'An unexpected error occurred' };
   }
 };

@@ -4,7 +4,9 @@ import { ArrowLeft, ArrowRight, Check, Loader2, AlertTriangle, Users, Sparkles, 
 import { useStore } from '../store/useStore';
 import { addTicket } from '../services/tickets';
 import { validateTicketNumbers, validateTicketForPool, validateDrawDate } from '../utils/ticketValidation';
-import { formatDrawDate, isDrawClosed } from '../utils/drawSchedule';
+import TicketOptions from './TicketOptions';
+import { GAME_RULES, type Jurisdiction } from '../supabase/functions/_shared/gameRules.ts';
+import { formatDrawDate, getUpcomingDrawDates } from '../utils/drawSchedule';
 
 interface ManualTicketEntryProps {
   onClose: () => void;
@@ -22,47 +24,6 @@ interface PoolOption {
 }
 
 type GameType = 'powerball' | 'mega_millions';
-
-const GAME_RULES: Record<GameType, { mainMax: number; bonusMax: number; bonusName: string }> = {
-  powerball: { mainMax: 69, bonusMax: 26, bonusName: 'Powerball' },
-  mega_millions: { mainMax: 70, bonusMax: 25, bonusName: 'Mega Ball' },
-};
-
-const MULTIPLIER_OPTIONS: Record<GameType, { label: string; values: number[] }> = {
-  powerball: { label: 'Power Play', values: [0, 2, 3, 4, 5, 10] },
-  mega_millions: { label: 'Megaplier', values: [0, 2, 3, 4, 5] },
-};
-
-/**
- * Get the next N upcoming draw dates for a game type that haven't passed cutoff.
- */
-function getUpcomingDrawDates(gameType: GameType, count: number): Date[] {
-  const dates: Date[] = [];
-  const now = new Date();
-
-  // Scan ahead up to 21 days to find enough draw dates
-  for (let offset = 0; offset <= 21 && dates.length < count; offset++) {
-    const candidate = new Date(now.getTime() + offset * 24 * 60 * 60 * 1000);
-    const dateStr = `${candidate.getFullYear()}-${String(candidate.getMonth() + 1).padStart(2, '0')}-${String(candidate.getDate()).padStart(2, '0')}`;
-
-    // Check if this date is a draw day and hasn't closed
-    // Use getNextDrawDate logic: check day of week against draw days
-    const drawDays: Record<GameType, number[]> = {
-      powerball: [1, 3, 6],
-      mega_millions: [2, 5],
-    };
-
-    const dayOfWeek = candidate.getDay();
-    if (!drawDays[gameType].includes(dayOfWeek)) continue;
-
-    // Check if cutoff has passed for this date
-    if (isDrawClosed(gameType, dateStr)) continue;
-
-    dates.push(new Date(candidate.getFullYear(), candidate.getMonth(), candidate.getDate()));
-  }
-
-  return dates;
-}
 
 const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreatePool, preselectedGameType, preselectedPoolId }) => {
   const { user, pools } = useStore();
@@ -84,6 +45,7 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
   const bonusInputRef = useRef<HTMLInputElement | null>(null);
 
   // Multiplier
+  const [jurisdiction, setJurisdiction] = useState<Jurisdiction>(null);
   const [multiplier, setMultiplier] = useState<number>(0);
 
   // Draw date
@@ -117,7 +79,7 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
       // Always reset and auto-select first valid date when game changes
       if (dates.length > 0) {
         const d = dates[0];
-        setSelectedDrawDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+        setSelectedDrawDate(d.toISOString().slice(0, 10));
       } else {
         setSelectedDrawDate('');
       }
@@ -336,6 +298,7 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
       game_type: selectedGame,
       numbers: nums,
       bonus_number: bonus,
+      jurisdiction,
       multiplier: multiplier > 0 ? multiplier : null,
       draw_date: selectedDrawDate,
       entered_by: user.id,
@@ -375,6 +338,7 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
         animate={{ y: 0 }}
         exit={{ y: '100%' }}
         transition={{ type: 'spring', damping: 25, stiffness: 150 }}
+        role="dialog" aria-modal="true" aria-label="Enter ticket"
         className="fixed inset-0 z-[600] bg-white flex flex-col"
       >
       <div className="w-full max-w-xl mx-auto flex flex-col flex-1 min-h-0">
@@ -383,6 +347,7 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
           <motion.button
             whileTap={{ scale: 0.9 }}
             onClick={() => setStep(1)}
+            aria-label="Back to ticket numbers"
             className="p-2.5 rounded-xl bg-[#EDF6F9] text-[#006D77] border border-[#FFDDD2]"
           >
             <ArrowLeft size={20} strokeWidth={3} />
@@ -532,6 +497,7 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
       animate={{ y: 0 }}
       exit={{ y: '100%' }}
       transition={{ type: 'spring', damping: 25, stiffness: 150 }}
+      role="dialog" aria-modal="true" aria-label="Enter ticket"
       className="fixed inset-0 z-[600] bg-white flex flex-col"
     >
       <div className="w-full max-w-xl mx-auto flex flex-col flex-1 min-h-0">
@@ -539,6 +505,7 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
       <div className="px-4 sm:px-6 flex items-center gap-3 border-b border-[#FFDDD2]" style={{ paddingTop: 'max(1.5rem, env(safe-area-inset-top, 1.5rem))', paddingBottom: '1rem' }}>
         <motion.button
           whileTap={{ scale: 0.9 }}
+          aria-label="Close manual entry"
           onClick={onClose}
           className="p-2.5 rounded-xl bg-[#EDF6F9] text-[#006D77] border border-[#FFDDD2]"
         >
@@ -621,6 +588,8 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
                   <motion.div key={i} className="flex flex-col items-center">
                     <motion.input
                       whileFocus={{ scale: 1.08 }}
+                      aria-label={`Number ${i + 1}`}
+                      aria-invalid={!!fieldErrors[`num-${i}`] || duplicateIndices.has(i)}
                       ref={(el) => { numberInputRefs.current[i] = el; }}
                       type="text"
                       inputMode="numeric"
@@ -656,6 +625,8 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
                 <div className="flex flex-col items-center">
                   <motion.input
                     whileFocus={{ scale: 1.08 }}
+                    aria-label={GAME_RULES[selectedGame].bonusName}
+                    aria-invalid={!!fieldErrors.bonus}
                     ref={bonusInputRef}
                     type="text"
                     inputMode="numeric"
@@ -681,27 +652,8 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
               </div>
             </div>
 
-            {/* Multiplier Toggle */}
-            <div>
-              <label className="text-[9px] sm:text-[10px] font-black text-[#83C5BE] uppercase tracking-[0.3em] mb-3 block">
-                {MULTIPLIER_OPTIONS[selectedGame]?.label ?? 'Multiplier'}
-              </label>
-              <div className="flex flex-wrap justify-center gap-1.5 sm:gap-2">
-                {(MULTIPLIER_OPTIONS[selectedGame]?.values ?? []).map((val) => (
-                  <button
-                    key={val}
-                    onClick={() => setMultiplier(val)}
-                    className={`px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-[10px] sm:text-xs font-black transition-all ${
-                      multiplier === val
-                        ? `text-white shadow-md ${selectedGame === 'powerball' ? 'bg-[#E29578]' : 'bg-[#006D77]'}`
-                        : 'bg-[#EDF6F9] border border-[#FFDDD2] text-[#006D77]'
-                    }`}
-                  >
-                    {val === 0 ? 'Off' : `x${val}`}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <TicketOptions game={selectedGame} jurisdiction={jurisdiction} onLocation={setJurisdiction}
+              multiplier={multiplier} onMultiplier={setMultiplier} />
 
             {/* Draw Date Picker */}
             <div>
@@ -711,11 +663,12 @@ const ManualTicketEntry: React.FC<ManualTicketEntryProps> = ({ onClose, onCreate
               {upcomingDates.length > 0 ? (
                 <div className="flex flex-wrap justify-center gap-2 sm:gap-3">
                   {upcomingDates.map((date) => {
-                    const dateStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+                    const dateStr = date.toISOString().slice(0, 10);
                     const isSelected = selectedDrawDate === dateStr;
                     return (
                       <button
                         key={dateStr}
+                        aria-pressed={isSelected}
                         onClick={() => setSelectedDrawDate(dateStr)}
                         className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-black transition-all ${
                           isSelected

@@ -118,7 +118,8 @@ export function subscribeToNotifications(
   userId: string,
   onNew: (payload: any) => void,
   onUpdate?: (payload: any) => void,
-  onDelete?: (payload: any) => void
+  onDelete?: (payload: any) => void,
+  onSubscribed?: () => void
 ): RealtimeChannel {
   // Clean up any existing channel first
   unsubscribeFromNotifications();
@@ -163,13 +164,11 @@ export function subscribeToNotifications(
     )
     .subscribe((status, err) => {
       if (status === 'SUBSCRIBED') {
-        console.log('Notification channel subscribed for user:', userId);
+        onSubscribed?.();
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
         // Transient drop (network blip, backgrounded tab, token rotation).
         // realtime-js auto-reconnects and rejoins, so this is not fatal.
         console.warn('Notification channel dropped, will auto-reconnect:', status, err?.message);
-      } else if (status === 'CLOSED') {
-        console.log('Notification channel closed for user:', userId);
       }
     });
 
@@ -275,7 +274,7 @@ export async function getNotificationPreferences(
     if (error) return { data: null, error: error.message };
 
     return {
-      data: (data?.notification_preferences as NotificationPreferences) || DEFAULT_PREFERENCES,
+      data: { ...DEFAULT_PREFERENCES, ...(data?.notification_preferences as Partial<NotificationPreferences>) },
       error: null,
     };
   } catch {
@@ -288,12 +287,15 @@ export async function updateNotificationPreferences(
   preferences: NotificationPreferences
 ): Promise<{ error: string | null }> {
   try {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('users')
-      .update({ notification_preferences: preferences as any })
-      .eq('id', userId);
+      .update({ notification_preferences: { ...preferences } })
+      .eq('id', userId)
+      .select('id')
+      .single();
 
     if (error) return { error: error.message };
+    if (data?.id !== userId) return { error: 'The preferences were not saved.' };
     return { error: null };
   } catch {
     return { error: 'An unexpected error occurred' };

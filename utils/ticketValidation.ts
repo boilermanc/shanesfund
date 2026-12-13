@@ -1,15 +1,11 @@
-import { isDrawClosed, getNextDrawDate, formatDrawDate } from './drawSchedule';
+import { isDrawClosed, getNextDrawDate, formatDrawDate } from './drawSchedule.ts';
+import { GAME_RULES, isDrawDay } from '../supabase/functions/_shared/gameRules.ts';
 
 type GameType = 'powerball' | 'mega_millions';
 
 const GAME_LABELS: Record<GameType, string> = {
   powerball: 'Powerball',
   mega_millions: 'Mega Millions',
-};
-
-const GAME_RULES: Record<GameType, { mainMax: number; bonusMax: number; bonusName: string }> = {
-  powerball: { mainMax: 69, bonusMax: 26, bonusName: 'Powerball' },
-  mega_millions: { mainMax: 70, bonusMax: 25, bonusName: 'Mega Ball' },
 };
 
 /**
@@ -77,6 +73,9 @@ export function validateDrawDate(
   gameType: GameType,
   drawDate: string
 ): { valid: boolean; error?: string; nextDraw?: string } {
+  if (!isDrawDay(gameType, drawDate)) {
+    return { valid: false, error: `Select a valid ${GAME_LABELS[gameType]} draw date.` };
+  }
   if (!isDrawClosed(gameType, drawDate)) {
     return { valid: true };
   }
@@ -98,19 +97,7 @@ export function detectGameType(
   numbers: number[],
   bonusNumber: number
 ): 'powerball' | 'mega_millions' | 'unknown' {
-  // If bonus number is out of range for both games, unknown
-  if (bonusNumber < 1 || bonusNumber > 70) return 'unknown';
-
-  // If any main number is 70 → must be Mega Millions (Powerball max is 69)
-  if (numbers.some(n => n === 70)) return 'mega_millions';
-
-  // If bonus is 27-70 → not valid for Powerball (max 26), not valid for MM (max 25)
-  if (bonusNumber > 26) return 'unknown';
-
-  // If bonus is exactly 26 → could be Powerball (1-26), not Mega Millions (max 25)
-  if (bonusNumber === 26) return 'powerball';
-
-  // Bonus is 1-25, main numbers are 1-69 → valid for both games
-  // Can't definitively determine — return unknown
-  return 'unknown';
+  const pb = validateTicketNumbers('powerball', numbers, bonusNumber).valid;
+  const mega = validateTicketNumbers('mega_millions', numbers, bonusNumber).valid;
+  return pb === mega ? 'unknown' : pb ? 'powerball' : 'mega_millions';
 }

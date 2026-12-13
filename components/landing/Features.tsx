@@ -24,19 +24,19 @@ const features = [
   {
     icon: <Wallet size={28} />,
     title: 'Contribution Tracking',
-    description: 'Know exactly who\'s paid and who owes. No awkward conversations or confusion about contributions.',
+    description: 'Log your payment before the draw cutoff. Captains can verify and add missed entries for on-time payments.',
     color: 'bg-[#FFDDD2]'
   },
   {
     icon: <Bell size={28} />,
-    title: 'Push Notifications',
-    description: 'Get alerted for upcoming draws, when tickets are added, and most importantly - when you win!',
+    title: 'Win Alerts',
+    description: 'See wins in the app. Captains can also get a results email for their pool.',
     color: 'bg-[#006D77]'
   },
   {
     icon: <Shield size={28} />,
-    title: 'Secure & Private',
-    description: 'Your data is encrypted and protected. We never share your information with third parties.',
+    title: 'Private Pools',
+    description: 'Create a private pool and share the invitation with your group.',
     color: 'bg-[#83C5BE]'
   }
 ];

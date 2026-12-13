@@ -1,12 +1,8 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { signOut as authSignOut } from '../services/auth';
+import { constructUserFromAuth, signOut } from '../services/auth';
 import type { User } from '../types/database';
 import type { Session } from '@supabase/supabase-js';
-
-const DEBUG = import.meta.env.DEV;
-const log = (...args: unknown[]) => { if (DEBUG) console.log(...args); };
-const warn = (...args: unknown[]) => { if (DEBUG) console.warn(...args); };
 
 interface AuthState {
   user: User | null;
@@ -15,189 +11,111 @@ interface AuthState {
   error: string | null;
 }
 
-/** Race a promise against a timeout. Rejects with 'timeout' if too slow. */
-const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
-  Promise.race([
-    promise,
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), ms)),
-  ]);
+const signedOut: AuthState = { user: null, session: null, loading: false, error: null };
 
-const constructFallbackUser = (session: Session): User => {
-  const now = session.user.created_at || new Date().toISOString();
-  return {
-    id: session.user.id,
-    email: session.user.email || '',
-    display_name: session.user.user_metadata?.full_name || session.user.email?.split('@')[0] || 'User',
-    avatar_url: null,
-    subscription_tier: 'free',
-    subscription_status: 'inactive',
-    stripe_customer_id: null,
-    onboarding_completed: false,
-    notification_preferences: {},
-    savings_goal: null,
-    created_at: now,
-    updated_at: now,
-  };
-};
-
-const fetchProfile = async (session: Session): Promise<User> => {
-  const { data: profile } = await supabase
-    .from('users')
-    .select('*')
-    .eq('id', session.user.id)
-    .single();
-
-  if (profile) return profile;
-
-  return constructFallbackUser(session);
-};
+async function withTimeout<T>(request: PromiseLike<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Request timed out')), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export const useAuth = () => {
-  const [authState, setAuthState] = useState<AuthState>({
-    user: null,
-    session: null,
-    loading: true,
-    error: null,
-  });
+  const [authState, setAuthState] = useState<AuthState>({ ...signedOut, loading: true });
 
   useEffect(() => {
     let mounted = true;
-    let resolved = false;
+    let revision = 0;
+    let currentId: string | undefined;
+    let retryProfile = false;
+    let profileTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const setOnce = (state: AuthState) => {
-      if (!mounted || resolved) return;
-      resolved = true;
-      log('[auth] resolved:', { hasUser: !!state.user, loading: state.loading });
-      setAuthState(state);
-    };
-
-    const handleSession = async (session: Session | null) => {
-      if (!session) {
-        log('[auth] no session, showing landing page');
-        setOnce({ user: null, session: null, loading: false, error: null });
-        return;
-      }
-
-      log('[auth] valid session, fetching profile...');
-      try {
-        const user = await withTimeout(fetchProfile(session), 10000);
-        log('[auth] profile loaded:', user.display_name);
-        setOnce({ user, session, loading: false, error: null });
-      } catch {
-        // Profile fetch failed/timed out but session is valid — use fallback
-        warn('[auth] profile fetch failed, using fallback user');
-        setOnce({ user: constructFallbackUser(session), session, loading: false, error: null });
-      }
-    };
-
-    // Primary path: call getSession directly
-    const initSession = async () => {
-      log('[auth] initSession started');
-      try {
-        const { data: { session }, error } = await withTimeout(
-          supabase.auth.getSession(),
-          15000
-        );
-        log('[auth] getSession returned:', { hasSession: !!session, error: error?.message });
-
-        if (error) {
-          warn('[auth] session error:', error.message);
-        }
-
-        await handleSession(error ? null : session);
-      } catch {
-        // Timeout — don't destroy the session, just stop loading.
-        // onAuthStateChange may still recover if token refresh completes.
-        warn('[auth] getSession timed out, stopping loader');
-        setOnce({ user: null, session: null, loading: false, error: null });
-      }
-    };
-
-    initSession();
-
-    // Listen for ongoing auth changes (sign in, sign out, token refresh)
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      log('[auth] onAuthStateChange:', event, { hasSession: !!session });
+    const applySession = (session: Session | null, refresh = false) => {
       if (!mounted) return;
-
-      // INITIAL_SESSION — use as fallback if initSession hasn't resolved yet
-      if (event === 'INITIAL_SESSION') {
-        if (!resolved) {
-          await handleSession(session);
-        }
+      if (!session) {
+        ++revision;
+        currentId = undefined;
+        clearTimeout(profileTimer);
+        setAuthState(signedOut);
         return;
       }
 
-      // Token refreshed — update session silently, keep existing user
-      if (event === 'TOKEN_REFRESHED') {
-        if (session) {
-          setAuthState(prev => ({ ...prev, session }));
-        }
+      const id = session.user.id;
+      const sameAccount = id === currentId;
+      if (sameAccount && !refresh && !retryProfile) {
+        setAuthState(previous => ({ ...previous, session }));
         return;
       }
 
-      // Signed in or user updated — (re)fetch profile
-      if ((event === 'SIGNED_IN' || event === 'USER_UPDATED') && session) {
+      currentId = id;
+      retryProfile = false;
+      const request = ++revision;
+      setAuthState(previous => sameAccount
+        ? { ...previous, session }
+        : { ...signedOut, loading: true, session });
+
+      // Supabase invokes auth callbacks while holding its session lock. Start
+      // profile reads after it releases the lock, and discard obsolete results.
+      clearTimeout(profileTimer);
+      profileTimer = setTimeout(async () => {
         try {
-          const user = await withTimeout(fetchProfile(session), 10000);
-          if (mounted) {
-            setAuthState({ user, session, loading: false, error: null });
-          }
+          const { data, error } = await withTimeout(
+            supabase.from('users').select('*').eq('id', id).single(), 10000
+          );
+          if (error || !data || data.id !== id) throw new Error('Profile unavailable');
+          if (!mounted || request !== revision) return;
+          setAuthState(previous => ({ ...previous, user: data, loading: false, error: null }));
         } catch {
-          if (mounted) {
-            setAuthState(prev => ({
-              ...prev,
-              user: prev.user || constructFallbackUser(session),
-              session,
-              loading: false,
-            }));
-          }
+          if (!mounted || request !== revision) return;
+          retryProfile = true;
+          setAuthState(previous => ({
+            ...previous,
+            user: previous.user?.id === id ? previous.user : constructUserFromAuth(session.user),
+            loading: false,
+            error: 'Could not load your profile.',
+          }));
         }
-        return;
-      }
+      }, 0);
+    };
 
-      // Signed out — clear everything
-      if (event === 'SIGNED_OUT') {
-        if (mounted) {
-          setAuthState({ user: null, session: null, loading: false, error: null });
-        }
-        return;
+    const checkSession = async () => {
+      const request = revision;
+      try {
+        const { data, error } = await withTimeout(supabase.auth.getSession(), 15000);
+        if (!mounted || request !== revision) return;
+        if (error) throw error;
+        applySession(data.session);
+      } catch {
+        if (!mounted || request !== revision) return;
+        setAuthState(previous => ({ ...previous, loading: false, error: 'Could not verify your session.' }));
       }
+    };
 
-      log('[auth] unhandled auth event:', event);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION' && revision !== 0) return;
+      applySession(event === 'SIGNED_OUT' ? null : session, event === 'USER_UPDATED');
     });
+    void checkSession();
 
-    // Re-validate session when the app returns from background
     const handleVisibilityChange = () => {
-      if (document.visibilityState !== 'visible' || !mounted) return;
-      log('[auth] app became visible, refreshing session...');
-      supabase.auth.getSession().then(({ data: { session }, error }) => {
-        if (!mounted) return;
-        if (error) {
-          warn('[auth] visibility recovery failed:', error.message);
-          return;
-        }
-        if (session) {
-          setAuthState(prev => prev.session ? { ...prev, session } : prev);
-        }
-      });
+      if (document.visibilityState === 'visible') void checkSession();
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       mounted = false;
+      clearTimeout(profileTimer);
       subscription.unsubscribe();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
-
-  const signOut = async () => {
-    const { error } = await authSignOut();
-    if (!error) {
-      setAuthState({ user: null, session: null, loading: false, error: null });
-    }
-    return { error };
-  };
 
   return { ...authState, signOut };
 };

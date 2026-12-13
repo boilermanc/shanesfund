@@ -166,10 +166,17 @@ const ApiTester: React.FC = () => {
       setConnectionsError(error.message || 'Failed to load API connections');
     } else if (data) {
       setConnectionsError(null);
-      setConnections(data);
-      if (data.length > 0) {
-        setSelectedConnection(data[0]);
-        const endpoints = data[0].additional_config?.endpoints;
+      const options = data.map(row => {
+        const config = row.additional_config;
+        const raw = config && typeof config === 'object' && 'endpoints' in config ? config.endpoints : null;
+        const endpoints = Object.fromEntries(Object.entries(raw ?? {})
+          .filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+        return { ...row, additional_config: { endpoints } };
+      });
+      setConnections(options);
+      if (options.length > 0) {
+        setSelectedConnection(options[0]);
+        const endpoints = options[0].additional_config.endpoints;
         if (endpoints) {
           setSelectedEndpoint(Object.keys(endpoints)[0] || '');
         }

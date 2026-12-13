@@ -125,13 +125,13 @@ export const sendFriendRequest = async (
     }
 
     // Fire-and-forget: notify the recipient
-    supabase.from('notifications').insert({
+    void Promise.resolve(supabase.from('notifications').insert({
       user_id: friendId,
       type: 'friend_request',
       title: 'New Friend Request',
       message: 'Someone wants to connect with you!',
       data: { friendship_id: friendRow.id, from_user_id: userId },
-    }).then(({ error }) => { if (error) console.error('[sendFriendRequest] notification insert failed:', error.message); })
+    })).then(({ error }) => { if (error) console.error('[sendFriendRequest] notification insert failed:', error.message); })
       .catch(err => console.error('[sendFriendRequest] notification insert failed:', err));
 
     return { data: friendRow, error: null };
@@ -158,13 +158,13 @@ export const acceptFriendRequest = async (
     }
 
     // Fire-and-forget: notify the original sender
-    supabase.from('notifications').insert({
+    void Promise.resolve(supabase.from('notifications').insert({
       user_id: data.user_id,
       type: 'friend_request',
       title: 'Friend Request Accepted',
       message: 'Your friend request was accepted!',
       data: { friendship_id: data.id },
-    }).then(({ error }) => { if (error) console.error('[acceptFriendRequest] notification insert failed:', error.message); })
+    })).then(({ error }) => { if (error) console.error('[acceptFriendRequest] notification insert failed:', error.message); })
       .catch(err => console.error('[acceptFriendRequest] notification insert failed:', err));
 
     return { data, error: null };

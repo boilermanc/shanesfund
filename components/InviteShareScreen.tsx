@@ -1,9 +1,8 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { X, Copy, Share2, QrCode } from 'lucide-react';
-import ShaneMascot from './ShaneMascot';
+import { X, Copy, Share2 } from 'lucide-react';
+import { joinInviteUrl, sharePoolInvite } from '../utils/joinInvite';
 import FocusTrap from './FocusTrap';
-import { useStore } from '../store/useStore';
 
 interface InviteShareScreenProps {
   poolName: string;
@@ -12,31 +11,34 @@ interface InviteShareScreenProps {
 }
 
 const InviteShareScreen: React.FC<InviteShareScreenProps> = ({ poolName, inviteCode, onClose }) => {
-  const showToast = useStore((s) => s.showToast);
+  const qr = useRef<HTMLCanvasElement>(null);
+  const [qrError, setQrError] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    setQrError(false);
+    import('../utils/inviteQr').then(({ drawInviteQr }) => {
+      if (!cancelled && qr.current) drawInviteQr(qr.current, joinInviteUrl(inviteCode));
+    }).catch(() => { if (!cancelled) setQrError(true); });
+    return () => { cancelled = true; };
+  }, [inviteCode]);
 
   const handleCopyCode = async () => {
     try {
       await navigator.clipboard.writeText(inviteCode);
-      showToast('Code copied!', 'success');
+      setMessage('Invite code copied.');
     } catch {
-      showToast('Failed to copy', 'error');
+      setMessage('Select the invite code above and copy it manually.');
     }
   };
 
   const handleShare = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `Join my pool: ${poolName}`,
-          text: `Retire early with me! Join my pool on Shane's Retirement Fund. Use code: ${inviteCode}`,
-          url: window.location.href,
-        });
-      } catch {
-        // User cancelled share — not an error
-      }
-    } else {
-      // Fallback: copy to clipboard
-      handleCopyCode();
+    setMessage('');
+    try {
+      if (await sharePoolInvite(poolName, inviteCode) === 'copied') setMessage('Invite link copied.');
+    } catch {
+      setMessage('Could not share the link. Use the invite code above.');
     }
   };
 
@@ -55,6 +57,7 @@ const InviteShareScreen: React.FC<InviteShareScreenProps> = ({ poolName, inviteC
         <h2 className="text-lg sm:text-xl font-black text-[#006D77] tracking-tight">Invite to Pool</h2>
         <button 
           onClick={onClose}
+          aria-label="Close invitation"
           className="p-2 sm:p-2.5 rounded-xl sm:rounded-2xl bg-[#EDF6F9] text-[#006D77]"
         >
           <X size={20} />
@@ -63,40 +66,29 @@ const InviteShareScreen: React.FC<InviteShareScreenProps> = ({ poolName, inviteC
 
       <main className="flex-1 px-6 sm:px-8 pt-6 sm:pt-10 pb-20 overflow-y-auto flex flex-col items-center">
         <div className="text-center mb-6 sm:mb-10">
-          <p className="text-[9px] sm:text-[10px] font-black text-[#83C5BE] uppercase tracking-[0.3em] mb-2">You are the Captain of</p>
+          <p className="text-[9px] sm:text-[10px] font-black text-[#83C5BE] uppercase tracking-[0.3em] mb-2">Invite friends to</p>
           <h3 className="text-2xl sm:text-3xl font-black text-[#006D77] tracking-tighter leading-tight px-4">
             {poolName}
           </h3>
         </div>
 
-        {/* QR Code Card */}
-        <div className="w-full aspect-square max-w-[260px] sm:max-w-[320px] bg-white rounded-[2.5rem] sm:rounded-[3.5rem] p-6 sm:p-10 border border-[#FFDDD2] warm-shadow relative mb-6 sm:mb-10 flex items-center justify-center">
-          <div className="w-full h-full border-4 sm:border-8 border-[#EDF6F9] rounded-[1.5rem] sm:rounded-[2rem] flex items-center justify-center relative p-3 sm:p-4">
-            {/* Stylized QR Visual */}
-            <div className="w-full h-full opacity-20">
-              <QrCode size="100%" strokeWidth={1} className="text-[#006D77]" />
-            </div>
-            
-            {/* Center Mascot */}
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="bg-white p-1.5 sm:p-2 rounded-full shadow-lg scale-75 sm:scale-100">
-                <ShaneMascot size="sm" expression="excited" animate />
-              </div>
-            </div>
-
-            {/* Simulated QR Blocks for "Premium" look */}
-            <div className="absolute top-2 sm:top-4 left-2 sm:left-4 w-8 h-8 sm:w-12 sm:h-12 border-2 sm:border-4 border-[#006D77] rounded-md sm:rounded-lg" />
-            <div className="absolute top-2 sm:top-4 right-2 sm:right-4 w-8 h-8 sm:w-12 sm:h-12 border-2 sm:border-4 border-[#006D77] rounded-md sm:rounded-lg" />
-            <div className="absolute bottom-2 sm:bottom-4 left-2 sm:left-4 w-8 h-8 sm:w-12 sm:h-12 border-2 sm:border-4 border-[#006D77] rounded-md sm:rounded-lg" />
-          </div>
-        </div>
+        {qrError ? (
+          <p role="status" className="mb-6 text-[#006D77]">QR code unavailable. Share the link or code below.</p>
+        ) : (
+          <canvas
+            ref={qr}
+            role="img"
+            aria-label="Scan this QR code to preview the pool invitation"
+            className="mb-6 w-56 max-w-full shrink-0 rounded-2xl bg-white shadow-sm sm:w-64"
+          />
+        )}
 
         {/* Code Display */}
         <div className="text-center space-y-2 sm:space-y-3 mb-8 sm:mb-12">
           <p className="text-[9px] sm:text-[10px] font-black text-[#83C5BE] uppercase tracking-[0.3em] sm:tracking-[0.4em]">Pool Access Code</p>
           <div className="bg-white border-2 border-dashed border-[#83C5BE] px-5 sm:px-8 py-3 sm:py-4 rounded-xl sm:rounded-2xl inline-flex items-center gap-3 sm:gap-4">
             <span className="text-xl sm:text-2xl font-black text-[#006D77] tracking-[0.15em] sm:tracking-[0.2em] font-mono">{inviteCode}</span>
-            <button onClick={handleCopyCode} className="text-[#83C5BE] hover:text-[#006D77] transition-colors">
+            <button onClick={handleCopyCode} aria-label="Copy invite code" className="text-[#83C5BE] hover:text-[#006D77] transition-colors">
               <Copy size={18} />
             </button>
           </div>
@@ -109,11 +101,12 @@ const InviteShareScreen: React.FC<InviteShareScreenProps> = ({ poolName, inviteC
             className="w-full py-4 sm:py-6 rounded-[2rem] sm:rounded-[2.5rem] bg-[#E29578] text-white font-black text-base sm:text-lg shadow-xl shadow-[#FFDDD2] btn-shimmer flex items-center justify-center gap-2 sm:gap-3 active:scale-95 transition-all"
           >
             <Share2 size={20} />
-            Share Magic Link
+            Share invite link
           </button>
           
-          <p className="text-[9px] sm:text-[10px] text-center font-black text-[#83C5BE] uppercase tracking-[0.15em] sm:tracking-[0.2em] px-6 sm:px-10">
-            Invitees will be prompted to scan or enter code to join your pool.
+          <p role="status" className="text-center text-sm font-bold text-[#006D77]">{message}</p>
+          <p className="text-center text-sm text-[#004B53]">
+            Open the link or scan the QR code to preview this pool. You can also enter the code in Join Pool.
           </p>
         </div>
       </main>

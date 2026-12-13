@@ -35,9 +35,9 @@ const ShaneWinnerAlert: React.FC<ShaneWinnerAlertProps> = ({ isVisible, onClose,
                 <p className="text-white text-[10px] sm:text-xs font-black uppercase tracking-widest whitespace-nowrap">
                   {poolName ? `${poolName} won!` : 'We got a winner!'}
                 </p>
-                {prizeAmount != null && (
+                {typeof prizeAmount === 'number' && (
                   <p className="text-[#83C5BE] text-[9px] sm:text-[10px] font-bold mt-0.5">
-                    Prize: ${prizeAmount.toFixed(2)}
+                    Pool prize ${prizeAmount.toFixed(2)}
                     {prizeTier ? ` · ${prizeTier.replace(/_/g, ' ')}` : ''}
                   </p>
                 )}
@@ -48,6 +48,7 @@ const ShaneWinnerAlert: React.FC<ShaneWinnerAlertProps> = ({ isVisible, onClose,
             
             <button 
               onClick={onClose}
+              aria-label="Close win alert"
               className="absolute -top-2 -left-2 bg-white text-[#006D77] p-1 rounded-full shadow-md border border-[#FFDDD2] pointer-events-auto"
             >
               <X size={10} strokeWidth={4} />

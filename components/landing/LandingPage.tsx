@@ -1,7 +1,9 @@
-import React, { Suspense, useRef, useState, useEffect } from 'react';
+import React, { Suspense, useState, useEffect } from 'react';
+import { parseJoinCode } from '../../utils/joinInvite';
+import LoginModal from '../LoginModal';
+import { useLocation } from 'react-router-dom';
 import Header from './Header';
 import Hero from './Hero';
-import Stats from './Stats';
 import HowItWorks from './HowItWorks';
 import VideoSection from './VideoSection';
 import Features from './Features';
@@ -18,30 +20,14 @@ const ContactPage = React.lazy(() => import('./ContactPage'));
 type PageType = 'home' | 'terms' | 'privacy' | 'about' | 'contact';
 
 const LandingPage: React.FC = () => {
-  const signupRef = useRef<HTMLDivElement>(null);
-  const [currentPage, setCurrentPage] = useState<PageType>('home');
-
-  // Handle URL-based routing
-  useEffect(() => {
-    const handleRoute = () => {
-      const path = window.location.pathname;
-      if (path === '/terms') {
-        setCurrentPage('terms');
-      } else if (path === '/privacy') {
-        setCurrentPage('privacy');
-      } else if (path === '/about') {
-        setCurrentPage('about');
-      } else if (path === '/contact') {
-        setCurrentPage('contact');
-      } else {
-        setCurrentPage('home');
-      }
-    };
-
-    handleRoute();
-    window.addEventListener('popstate', handleRoute);
-    return () => window.removeEventListener('popstate', handleRoute);
-  }, []);
+  const [signupOpen, setSignupOpen] = useState(() => !!parseJoinCode(window.location.href));
+  const { pathname } = useLocation();
+  const currentPage: PageType = ({
+    '/terms': 'terms',
+    '/privacy': 'privacy',
+    '/about': 'about',
+    '/contact': 'contact',
+  } as const)[pathname] ?? 'home';
 
   // Update document.title based on current page
   useEffect(() => {
@@ -55,19 +41,13 @@ const LandingPage: React.FC = () => {
     document.title = titles[currentPage];
   }, [currentPage]);
 
-  const navigateTo = (page: PageType) => {
-    const path = page === 'home' ? '/' : `/${page}`;
-    window.history.pushState({}, '', path);
-    setCurrentPage(page);
-    window.scrollTo(0, 0);
-  };
+  const openSignup = () => setSignupOpen(true);
 
-  const scrollToSignup = () => {
-    const signupSection = document.getElementById('signup');
-    if (signupSection) {
-      signupSection.scrollIntoView({ behavior: 'smooth' });
+  useEffect(() => {
+    if (currentPage === 'home' && window.location.hash) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
     }
-  };
+  }, [currentPage]);
 
   // Render sub-pages (lazy-loaded)
   if (currentPage !== 'home') {
@@ -84,25 +64,25 @@ const LandingPage: React.FC = () => {
           <div className="w-8 h-8 border-3 border-[#006D77] border-t-transparent rounded-full animate-spin" />
         </div>
       }>
-        <SubPage onBack={() => navigateTo('home')} />
+        <SubPage onBack={() => window.location.assign('/')} />
       </Suspense>
     );
   }
 
   return (
     <div className="min-h-screen bg-[#EDF6F9]">
-      <Header onScrollToSignup={scrollToSignup} />
+      <Header />
       <main>
-        <Hero />
+        <Hero onSignup={openSignup} />
         <VideoSection />
-        <Stats />
         <HowItWorks />
         <Features />
-        <Pricing onScrollToSignup={scrollToSignup} />
+        <Pricing onSignup={openSignup} />
         <FAQ />
-        <FinalCTA />
+        <FinalCTA onSignup={openSignup} />
       </main>
       <Footer />
+      <LoginModal isOpen={signupOpen} initialMode="signup" onClose={() => setSignupOpen(false)} />
     </div>
   );
 };

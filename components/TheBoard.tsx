@@ -82,7 +82,9 @@ const GameCard: React.FC<{
         Last Result · {lastDrawDate}
       </p>
     )}
-    <div className="flex justify-center gap-2 sm:gap-3 mb-4 sm:mb-6">
+    {!lastDrawDate && !isLoading ? (
+      <p className="text-center text-sm text-[#006D77]">Waiting for verified results</p>
+    ) : <div className="flex justify-center gap-2 sm:gap-3 mb-4 sm:mb-6">
       {isLoading ? (
         Array(5).fill(0).map((_, i) => (
           <div key={i} className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full animate-pulse ${isPB ? 'bg-[#FFDDD2]/50' : 'bg-[#EDF6F9]'}`} />
@@ -116,7 +118,7 @@ const GameCard: React.FC<{
           {bonus.toString().padStart(2, '0')}
         </motion.div>
       )}
-    </div>
+    </div>}
     {showMatch && !isLoading && (
       <motion.div
         initial={{ opacity: 0, y: 10 }}
@@ -140,7 +142,8 @@ const TheBoard: React.FC<TheBoardProps> = ({ onOpenPool, onJoinPool }) => {
   const [powerball, setPowerball] = useState<LotteryDraw | null>(null);
   const [megaMillions, setMegaMillions] = useState<LotteryDraw | null>(null);
   const [history, setHistory] = useState<LotteryDraw[]>([]);
-  const [checkResults, setCheckResults] = useState<{ wins: WinResult[]; checkedCount: number } | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [checkResults, setCheckResults] = useState<{ wins: WinResult[]; checkedCount: number; pendingCount: number } | null>(null);
   const [showResultsModal, setShowResultsModal] = useState(false);
   useEffect(() => {
     async function fetchData() {
@@ -164,7 +167,7 @@ const TheBoard: React.FC<TheBoardProps> = ({ onOpenPool, onJoinPool }) => {
           .slice(0, 5);
         setHistory(combined);
       } catch (error) {
-        console.error('Error fetching lottery data:', error);
+        setLoadFailed(true);
       } finally {
         setIsLoading(false);
       }
@@ -176,16 +179,15 @@ const TheBoard: React.FC<TheBoardProps> = ({ onOpenPool, onJoinPool }) => {
     setShowMatch(false);
     setCheckResults(null);
     try {
-      console.log('[handleCheckTickets] Starting...', { powerball: powerball?.draw_date, megaMillions: megaMillions?.draw_date, poolCount: pools.length });
       const pbResults = await checkAllUncheckedTickets('powerball', pools, powerball);
-      console.log('[handleCheckTickets] Powerball done:', pbResults);
       const mmResults = await checkAllUncheckedTickets('mega_millions', pools, megaMillions);
-      console.log('[handleCheckTickets] Mega Millions done:', mmResults);
-      if (pbResults.error) showToast(pbResults.error, 'error');
-      if (mmResults.error) showToast(mmResults.error, 'error');
+      if (pbResults.error || mmResults.error) {
+        showToast('Could not check all tickets. Please try again.', 'error');
+        return;
+      }
       const totalWins = [...pbResults.wins, ...mmResults.wins];
       const totalChecked = pbResults.checkedCount + mmResults.checkedCount;
-      setCheckResults({ wins: totalWins, checkedCount: totalChecked });
+      setCheckResults({ wins: totalWins, checkedCount: totalChecked, pendingCount: pbResults.pendingCount + mmResults.pendingCount });
       if (totalWins.length > 0) {
         if (typeof window.confetti === 'function') {
           window.confetti({
@@ -215,7 +217,7 @@ const TheBoard: React.FC<TheBoardProps> = ({ onOpenPool, onJoinPool }) => {
     >
       <motion.div variants={{ hidden: { opacity: 0 }, visible: { opacity: 1 } }} className="px-2">
         <h2 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tighter text-[#006D77]">The Board</h2>
-        <p className="text-xs sm:text-sm font-bold text-[#83C5BE] mt-1">Draws updated in real-time</p>
+        <p className="text-xs sm:text-sm font-bold text-[#83C5BE] mt-1">{loadFailed ? 'Some draw history is unavailable. Try again later.' : 'Latest available results'}</p>
       </motion.div>
       <div className="space-y-4 sm:space-y-6">
         <div className="md:grid md:grid-cols-2 md:gap-6 space-y-4 sm:space-y-6 md:space-y-0">
@@ -223,8 +225,8 @@ const TheBoard: React.FC<TheBoardProps> = ({ onOpenPool, onJoinPool }) => {
             game="Powerball"
             date={formatDrawDate(getNextDrawDate('powerball'))}
             lastDrawDate={powerball ? formatDrawDate(powerball.draw_date) : undefined}
-            jackpot={powerball ? formatJackpot(powerball.jackpot_amount) : 'Loading...'}
-            updatedAt={powerball?.updated_at}
+            jackpot={formatJackpot(powerball?.estimate ?? null)}
+            updatedAt={powerball?.estimate_updated_at}
             numbers={powerball?.winning_numbers || [0, 0, 0, 0, 0]}
             bonus={powerball?.bonus_number || 0}
             isScanning={isChecking}
@@ -243,8 +245,8 @@ const TheBoard: React.FC<TheBoardProps> = ({ onOpenPool, onJoinPool }) => {
             game="Mega Millions"
             date={formatDrawDate(getNextDrawDate('mega_millions'))}
             lastDrawDate={megaMillions ? formatDrawDate(megaMillions.draw_date) : undefined}
-            jackpot={megaMillions ? formatJackpot(megaMillions.jackpot_amount) : 'Loading...'}
-            updatedAt={megaMillions?.updated_at}
+            jackpot={formatJackpot(megaMillions?.estimate ?? null)}
+            updatedAt={megaMillions?.estimate_updated_at}
             numbers={megaMillions?.winning_numbers || [0, 0, 0, 0, 0]}
             bonus={megaMillions?.bonus_number || 0}
             isScanning={isChecking}
@@ -332,9 +334,6 @@ const TheBoard: React.FC<TheBoardProps> = ({ onOpenPool, onJoinPool }) => {
                   </div>
                 </div>
                 <div className="text-right">
-                  <p className={`text-xs sm:text-sm font-black ${draw.game_type === 'powerball' ? 'text-[#E29578]' : 'text-[#006D77]'}`}>
-                    {formatJackpot(draw.jackpot_amount)}
-                  </p>
                   <div className={`flex items-center gap-1 justify-end mt-1 ${draw.game_type === 'powerball' ? 'text-[#E29578]/50' : 'text-[#006D77]/50'}`}>
                     <span className="text-[7px] sm:text-[8px] font-black uppercase tracking-widest">{drawPool ? 'View Pool' : 'Join Pool'}</span>
                     <ChevronRight size={12} />
@@ -374,7 +373,7 @@ const TheBoard: React.FC<TheBoardProps> = ({ onOpenPool, onJoinPool }) => {
                   </div>
                   <div>
                     <h3 className="text-xl font-black text-[#006D77]">
-                      {checkResults.wins.length > 0 ? 'Winner!' : 'Results'}
+                      Ticket preview
                     </h3>
                     <p className="text-xs text-[#83C5BE] font-bold">
                       {checkResults.checkedCount} ticket{checkResults.checkedCount !== 1 ? 's' : ''} checked
@@ -388,15 +387,19 @@ const TheBoard: React.FC<TheBoardProps> = ({ onOpenPool, onJoinPool }) => {
                   <X size={20} className="text-[#83C5BE]" />
                 </button>
               </div>
-              {checkResults.checkedCount === 0 ? (
+              {checkResults.pendingCount > 0 && (
+                <p role="status" className="text-center py-3 text-[#006D77]">
+                  {checkResults.pendingCount} {checkResults.pendingCount === 1 ? 'ticket is' : 'tickets are'} still waiting for verified results.
+                </p>
+              )}
+              {checkResults.checkedCount === 0 && checkResults.pendingCount > 0 ? null : checkResults.checkedCount === 0 ? (
                 <div className="text-center py-6">
                   <p className="text-[#83C5BE] font-medium">No unchecked tickets found for the latest draws.</p>
-                  <p className="text-sm text-[#83C5BE]/70 mt-2">Add tickets to your pools to check them!</p>
+                  <p className="text-sm text-[#006D77]/80 mt-2">You can find completed checks in your pool.</p>
                 </div>
               ) : checkResults.wins.length === 0 ? (
                 <div className="text-center py-6">
-                  <p className="text-[#006D77] font-bold text-lg">No wins this time</p>
-                  <p className="text-sm text-[#83C5BE] mt-2">Keep playing - your lucky numbers are coming!</p>
+                  <p className="text-[#006D77] font-bold text-lg">No matches on the tickets checked</p>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -412,12 +415,15 @@ const TheBoard: React.FC<TheBoardProps> = ({ onOpenPool, onJoinPool }) => {
                           </p>
                         </div>
                         <p className="text-xl font-black text-[#E29578]">
-                          ${win.prizeAmount.toLocaleString()}
+                          {win.prizeAmount != null ? `$${win.prizeAmount.toLocaleString()}` : 'Pending'}
                         </p>
                       </div>
                     </div>
                   ))}
                 </div>
+              )}
+              {checkResults.checkedCount > 0 && (
+                <p className="mt-4 text-sm text-[#006D77]">Estimated results only. Your pool will update after the automatic check.</p>
               )}
               <button
                 onClick={() => setShowResultsModal(false)}

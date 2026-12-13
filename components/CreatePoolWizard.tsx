@@ -6,15 +6,16 @@ import { useStore } from '../store/useStore';
 import { createPool } from '../services/pools';
 import type { PoolWithMembers } from '../services/pools';
 import FocusTrap from './FocusTrap';
+import { sharePoolInvite } from '../utils/joinInvite';
 
 interface CreatePoolWizardProps {
   onClose: () => void;
-  onComplete: (poolName: string, game: string) => void;
+  onComplete: (poolId: string) => void;
   initialGameType?: 'powerball' | 'mega_millions';
 }
 
 const CreatePoolWizard: React.FC<CreatePoolWizardProps> = ({ onClose, onComplete, initialGameType }) => {
-  const { user, addPool } = useStore();
+  const { user, addPool, sessionVersion } = useStore();
   const skipGameStep = !!initialGameType;
   const [step, setStep] = useState(0);
   const [poolName, setPoolName] = useState('');
@@ -24,7 +25,7 @@ const CreatePoolWizard: React.FC<CreatePoolWizardProps> = ({ onClose, onComplete
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdPool, setCreatedPool] = useState<PoolWithMembers | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
 
   const handleNext = () => {
     if (step === 0 && skipGameStep) {
@@ -37,12 +38,12 @@ const CreatePoolWizard: React.FC<CreatePoolWizardProps> = ({ onClose, onComplete
   };
 
   const handleCreatePool = async () => {
-    if (!user?.id || !selectedGame) return;
+    if (!user?.id || !selectedGame || isLoading) return;
     setIsLoading(true);
     setError(null);
     try {
       const { data, error } = await createPool({
-        name: poolName,
+        name: poolName.trim(),
         game_type: selectedGame,
         captain_id: user.id,
         is_private: isPrivate,
@@ -53,7 +54,7 @@ const CreatePoolWizard: React.FC<CreatePoolWizardProps> = ({ onClose, onComplete
         setIsLoading(false);
         return;
       }
-      if (data) {
+      if (data && useStore.getState().sessionVersion === sessionVersion) {
         setCreatedPool(data);
         addPool(data);
         setStep(3);
@@ -77,40 +78,19 @@ const CreatePoolWizard: React.FC<CreatePoolWizardProps> = ({ onClose, onComplete
     }
   };
 
-  const copyInviteCode = () => {
-    if (createdPool?.invite_code) {
-      navigator.clipboard.writeText(createdPool.invite_code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
-
-  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function' && navigator.canShare?.({ text: 'test' });
-
-  const shareInviteCode = async () => {
+  const shareInvite = async (kind: 'code' | 'link') => {
     if (!createdPool?.invite_code) return;
-
-    const shareData = {
-      title: `Join ${poolName} on Shane's Fund!`,
-      text: `Join my lottery pool "${poolName}"! Use invite code: ${createdPool.invite_code}`,
-      url: window.location.origin,
-    };
-
-    if (canShare) {
-      try {
-        await navigator.share(shareData);
-      } catch (err) {
-        // User cancelled share - that's fine, don't fallback
-        if (err instanceof Error && err.name !== 'AbortError') {
-          copyInviteCode();
-        }
+    setCopied(null);
+    setError(null);
+    try {
+      if (kind === 'code') {
+        await navigator.clipboard.writeText(createdPool.invite_code);
+      } else if (await sharePoolInvite(createdPool.name, createdPool.invite_code) !== 'copied') {
+        return;
       }
-    } else {
-      // No native share, copy the full message instead
-      const message = `${shareData.text}\n${shareData.url}`;
-      navigator.clipboard.writeText(message);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setCopied(kind);
+    } catch {
+      setError('Could not copy the invite. Select the code and copy it manually.');
     }
   };
 
@@ -352,31 +332,28 @@ const CreatePoolWizard: React.FC<CreatePoolWizardProps> = ({ onClose, onComplete
                     </div>
                     <div className="flex gap-2">
                       <button
-                        onClick={copyInviteCode}
+                        onClick={() => shareInvite('code')}
                         className="flex-1 py-3 rounded-xl bg-white border-2 border-[#83C5BE] text-[#006D77] font-black text-sm flex items-center justify-center gap-2 active:scale-95 transition-all"
                       >
-                        {copied ? <Check size={16} /> : <Copy size={16} />}
-                        {copied ? 'Copied!' : 'Copy'}
+                        {copied === 'code' ? <Check size={16} /> : <Copy size={16} />}
+                        {copied === 'code' ? 'Copied!' : 'Copy code'}
                       </button>
                       <button
-                        onClick={shareInviteCode}
+                        onClick={() => shareInvite('link')}
                         className="flex-1 py-3 rounded-xl bg-[#006D77] text-white font-black text-sm flex items-center justify-center gap-2 active:scale-95 transition-all"
                       >
-                        {copied && !canShare ? <Check size={16} /> : <Share2 size={16} />}
-                        {copied && !canShare ? 'Copied!' : 'Share'}
+                        {copied === 'link' ? <Check size={16} /> : <Share2 size={16} />}
+                        {copied === 'link' ? 'Link copied!' : 'Share invite'}
                       </button>
                     </div>
                   </div>
                 )}
                 <div className="flex items-center gap-1.5 text-[9px] text-[#83C5BE] font-bold">
                   <Info size={12} />
-                  <span>You can find this code anytime in pool settings</span>
+                  <span>Open Share Invite in your pool for a QR code</span>
                 </div>
                 <button
-                  onClick={() => {
-                    onComplete(poolName, selectedGame || '');
-                    onClose();
-                  }}
+                  onClick={() => createdPool && onComplete(createdPool.id)}
                   className="w-full py-4 sm:py-5 rounded-[1.2rem] sm:rounded-[1.5rem] bg-[#E29578] text-white font-black text-base sm:text-lg shadow-xl shadow-[#E29578]/20 active:scale-95 transition-all"
                 >
                   Go to Pool

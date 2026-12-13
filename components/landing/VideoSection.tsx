@@ -11,7 +11,7 @@ const VideoSection: React.FC = () => {
       if (isPlaying) {
         videoRef.current.pause();
       } else {
-        videoRef.current.play();
+        videoRef.current.play().catch(() => setIsPlaying(false));
       }
       setIsPlaying(!isPlaying);
     }
@@ -52,6 +52,7 @@ const VideoSection: React.FC = () => {
           <video
             ref={videoRef}
             src="/hero.mp4"
+            preload="metadata"
             className="w-full h-full object-cover"
             onEnded={handleVideoEnd}
             playsInline
@@ -60,11 +61,12 @@ const VideoSection: React.FC = () => {
           {/* Play/Pause Overlay */}
           <div
             className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 ${
-              isPlaying ? 'opacity-0 hover:opacity-100' : 'opacity-100'
+              isPlaying ? 'opacity-0 hover:opacity-100 focus-within:opacity-100' : 'opacity-100'
             } bg-black/30`}
             onClick={togglePlay}
           >
             <motion.button
+              aria-label={isPlaying ? 'Pause Shane video' : 'Play Shane video'}
               whileHover={{ scale: 1.1 }}
               whileTap={{ scale: 0.95 }}
               className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center shadow-2xl"

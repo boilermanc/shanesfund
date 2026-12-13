@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { Home, Heart, ClipboardList, BarChart3, Plus, ScanLine, Bell } from 'lucide-react';
 import { useStore } from '../store/useStore';
+import ShaneMascot from './ShaneMascot';
 
 interface TopNavProps {
   activeTab: string;
@@ -45,8 +46,8 @@ const TopNav: React.FC<TopNavProps> = ({
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
           {/* Logo */}
-          <button onClick={() => setActiveTab('home')} className="flex items-center gap-3 flex-shrink-0">
-            <img src="/logo.png" alt="Shane's Retirement Fund" className="h-10 w-auto" />
+          <button aria-label="Shane's Fund home" onClick={() => setActiveTab('home')} className="flex items-center gap-3 flex-shrink-0">
+            <ShaneMascot size="sm" decorative />
             <span className="shane-serif text-lg font-black text-[#006D77] hidden lg:block">
               Shane's Fund
             </span>
@@ -94,6 +95,7 @@ const TopNav: React.FC<TopNavProps> = ({
               onClick={onOpenNotifications}
               className="relative p-2 rounded-xl text-[#006D77]/60 hover:text-[#006D77] hover:bg-[#006D77]/5 transition-colors"
               title="Notifications"
+              aria-label="Notifications"
             >
               <Bell size={20} strokeWidth={2} />
               {unreadCount > 0 && (

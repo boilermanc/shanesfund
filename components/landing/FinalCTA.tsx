@@ -1,9 +1,8 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Trophy, ArrowRight } from 'lucide-react';
-import PreSignupForm from '../PreSignupForm';
 
-const FinalCTA: React.FC = () => {
+const FinalCTA: React.FC<{ onSignup: () => void }> = ({ onSignup }) => {
   return (
     <section id="signup" className="py-16 sm:py-20 md:py-28 bg-[#006D77] relative overflow-hidden">
       {/* Background Decorations */}
@@ -33,8 +32,7 @@ const FinalCTA: React.FC = () => {
           transition={{ duration: 0.5, delay: 0.1 }}
           className="shane-serif text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-black text-white leading-tight mb-4 sm:mb-6"
         >
-          Ready to Start{' '}
-          <span className="text-[#FFDDD2]">Winning Together?</span>
+          Ready to start your pool?
         </motion.h2>
 
         {/* Subheadline */}
@@ -45,8 +43,7 @@ const FinalCTA: React.FC = () => {
           transition={{ duration: 0.5, delay: 0.2 }}
           className="text-base sm:text-lg md:text-xl text-white/70 font-medium mb-8 sm:mb-10 max-w-xl mx-auto"
         >
-          Join the waitlist today and be the first to know when we launch.
-          Better odds are just around the corner.
+          Bring your group together before the next draw.
         </motion.p>
 
         {/* Signup Form */}
@@ -56,7 +53,9 @@ const FinalCTA: React.FC = () => {
           viewport={{ once: true }}
           transition={{ duration: 0.5, delay: 0.3 }}
         >
-          <PreSignupForm variant="dark" />
+          <button type="button" onClick={onSignup} className="inline-flex items-center gap-3 rounded-full bg-[#FFDDD2] px-6 py-4 font-bold text-[#004B53] hover:bg-white">
+            Create a free account <ArrowRight size={18} aria-hidden="true" />
+          </button>
         </motion.div>
 
         {/* Trust Text */}
@@ -65,9 +64,9 @@ const FinalCTA: React.FC = () => {
           whileInView={{ opacity: 1 }}
           viewport={{ once: true }}
           transition={{ duration: 0.5, delay: 0.4 }}
-          className="mt-6 sm:mt-8 text-xs sm:text-sm text-white/50 font-medium"
+          className="mt-6 sm:mt-8 text-xs sm:text-sm text-white/90 font-medium"
         >
-          No spam, ever. Unsubscribe anytime.
+          Free for every captain and every member.
         </motion.p>
       </div>
     </section>
