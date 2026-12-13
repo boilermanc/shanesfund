@@ -38,51 +38,77 @@ interface AdminLayoutProps {
 // All require RLS policies that restrict to admin role
 
 const AdminLayout: React.FC<AdminLayoutProps> = ({ children, activeSection, onSectionChange }) => {
-  const { user, signOut } = useAuth();
+  const { session, loading, signOut } = useAuth();
+  const user = session?.user;
   const { isDark, toggleTheme } = useAdminTheme();
-  const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isAuthorized, setIsAuthorized] = useState(false);
+  const [access, setAccess] = useState<{
+    userId: string;
+    email: string;
+    admin: Pick<AdminUser, 'email' | 'role'> | null;
+    failed: boolean;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
-    verifyAdmin();
-  }, [user]);
+    let cancelled = false;
+    setAccess(null);
+    setSidebarOpen(false);
+    setSignOutError(false);
+    setSigningOut(false);
+    if (!user) return;
+    const userId = user.id;
+    const email = user.email ?? '';
 
-  const verifyAdmin = async () => {
-    // Use getUser() which verifies the JWT server-side,
-    // rather than trusting the cached session user object
-    const { data: { user: verifiedUser } } = await supabase.auth.getUser();
-    if (!verifiedUser?.id) {
-      setIsLoading(false);
-      setIsAuthorized(false);
-      return;
-    }
-    setIsLoading(true);
-    try {
-      const { data, error } = await supabase
-        .from('admin_users')
-        .select('*')
-        .eq('user_id', verifiedUser.id)
-        .eq('is_active', true)
-        .maybeSingle();
-
-      if (data && !error) {
-        setAdminUser(data);
-        setIsAuthorized(true);
-        await supabase
+    async function verifyAdmin() {
+      try {
+        const { data: { user: verified }, error: authError } = await supabase.auth.getUser();
+        if (cancelled) return;
+        if (authError || verified?.id !== userId || !verified.email || verified.email !== email) {
+          throw new Error('Could not verify the current account.');
+        }
+        // The admin_users SELECT policy calls is_admin(), which checks the
+        // authenticated email and active status. This table has no user_id.
+        const { data, error } = await supabase
           .from('admin_users')
-          .update({ last_login_at: new Date().toISOString() })
-          .eq('id', data.id);
-      } else {
-        setIsAuthorized(false);
+          .select('id, email, role')
+          .eq('email', verified.email)
+          .eq('is_active', true)
+          .maybeSingle();
+        if (cancelled) return;
+        if (error) throw error;
+        setAccess({ userId, email, admin: data, failed: false });
+        if (data) {
+          const { error: updateError } = await supabase
+            .from('admin_users')
+            .update({ last_login_at: new Date().toISOString() })
+            .eq('id', data.id);
+          if (updateError) console.warn('Could not update the admin login time.');
+        }
+      } catch {
+        if (!cancelled) setAccess({ userId, email, admin: null, failed: true });
       }
-    } catch (err) {
-      console.error('Admin access check failed:', err);
-      setIsAuthorized(false);
     }
-    setIsLoading(false);
+
+    void verifyAdmin();
+    return () => { cancelled = true; };
+  }, [user?.id, user?.email, attempt]);
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutError(false);
+    const { error } = await signOut();
+    setSignOutError(!!error);
+    setSigningOut(false);
   };
+  const signOutMessage = signOutError && (
+    <p role="alert" className="mt-2 text-sm text-red-500">
+      Could not sign out. Check your connection and try again.
+    </p>
+  );
 
   const navItems: { id: AdminSection; label: string; icon: React.FC<any> }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -97,7 +123,8 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, activeSection, onSe
 
   const t = getAdminTheme(isDark);
 
-  if (isLoading) {
+  // A changed account must lose the previous account's view before effects run.
+  if (loading || (user && (access?.userId !== user.id || access.email !== (user.email ?? '')))) {
     return (
       <div className={`min-h-screen ${t.pageBg} flex items-center justify-center`}>
         <div className="text-center">
@@ -108,13 +135,12 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, activeSection, onSe
     );
   }
 
-  if (!isAuthorized) {
-    // Not logged in at all - show login form
-    if (!user) {
-      return <AdminLogin onLoginSuccess={() => verifyAdmin()} />;
-    }
+  if (!user) {
+    return <AdminLogin onLoginSuccess={() => setAttempt(value => value + 1)} />;
+  }
 
-    // Logged in but not an admin - show access denied
+  const adminUser = access?.admin;
+  if (!adminUser) {
     return (
       <div className={`min-h-screen ${t.pageBg} flex items-center justify-center p-4`}>
         <motion.div
@@ -125,11 +151,18 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, activeSection, onSe
           <div className="w-12 h-12 bg-red-500/10 border border-red-500/20 rounded-lg flex items-center justify-center mx-auto mb-4">
             <Shield className="w-6 h-6 text-red-400" />
           </div>
-          <h1 className={`text-lg font-semibold ${t.textPrimary} mb-2`}>Access Denied</h1>
+          <h1 className={`text-lg font-semibold ${t.textPrimary} mb-2`}>
+            {access?.failed ? 'Unable to verify access' : 'Access denied'}
+          </h1>
           <p className={`${t.textSecondary} text-sm mb-6 leading-relaxed`}>
-            Your account ({user.email}) does not have admin privileges.
+            {access?.failed ? 'Check your connection and try again.' : 'This account does not have admin privileges.'}
           </p>
           <div className="space-y-2">
+            {access?.failed && (
+              <button type="button" onClick={() => setAttempt(value => value + 1)} className="underline">
+                Retry verification
+              </button>
+            )}
             <a
               href="/"
               className={`block w-full px-4 py-2 ${isDark ? 'bg-zinc-100 text-zinc-900 hover:bg-zinc-200' : 'bg-zinc-900 text-white hover:bg-zinc-800'} rounded-md text-sm font-medium transition-colors text-center`}
@@ -137,11 +170,13 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, activeSection, onSe
               Return to App
             </a>
             <button
-              onClick={() => signOut()}
+              onClick={handleSignOut}
+              disabled={signingOut}
               className={`block w-full px-4 py-2 ${t.textSecondary} ${t.hoverText} rounded-md text-sm transition-colors`}
             >
-              Sign in with different account
+              {signingOut ? 'Signing out…' : 'Sign in with a different account'}
             </button>
+            {signOutMessage}
           </div>
         </motion.div>
       </div>
@@ -174,6 +209,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, activeSection, onSe
           </div>
           <button
             onClick={() => setSidebarOpen(false)}
+            aria-label="Close admin menu"
             className={`lg:hidden p-1 ${t.textSecondary} ${t.hoverText} rounded`}
           >
             <X size={18} />
@@ -256,12 +292,14 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, activeSection, onSe
             </div>
           </div>
           <button
-            onClick={() => signOut()}
+            onClick={handleSignOut}
+            disabled={signingOut}
             className={`w-full flex items-center gap-3 px-3 py-2 mt-1 ${t.textSecondary} ${t.hoverText} ${t.hoverBg} rounded-md transition-colors text-sm`}
           >
             <LogOut size={16} strokeWidth={1.5} />
-            Sign out
+            {signingOut ? 'Signing out…' : 'Sign out'}
           </button>
+          {signOutMessage}
         </div>
       </aside>
 
@@ -271,6 +309,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, activeSection, onSe
           <div className="flex items-center gap-4">
             <button
               onClick={() => setSidebarOpen(true)}
+              aria-label="Open admin menu"
               className={`lg:hidden p-2 -ml-2 ${t.textSecondary} ${t.hoverText} rounded-md ${t.hoverBgSolid}`}
             >
               <Menu size={20} />

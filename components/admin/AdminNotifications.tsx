@@ -486,7 +486,7 @@ const RecentTab: React.FC = () => {
           <AlertCircle size={14} className="text-red-500 shrink-0" />
           <p className="text-red-500 text-sm">{error}</p>
         </div>
-        <button onClick={loadRecent} className="flex items-center gap-1 text-red-500 hover:text-red-400 text-xs font-medium shrink-0">
+        <button onClick={() => loadRecent()} className="flex items-center gap-1 text-red-500 hover:text-red-400 text-xs font-medium shrink-0">
           <RefreshCw size={12} />
           Retry
         </button>

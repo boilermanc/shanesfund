@@ -11,9 +11,10 @@ interface PersonalInfoEditProps {
 }
 
 const PersonalInfoEdit: React.FC<PersonalInfoEditProps> = ({ onClose }) => {
-  const { user, setUser } = useStore();
+  const { user, setUser, sessionVersion } = useStore();
   const [fullName, setFullName] = useState(user?.display_name || '');
   const [tempAvatar, setTempAvatar] = useState(user?.avatar_url || '');
+  const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
   const [savingsGoal, setSavingsGoal] = useState(
     user?.savings_goal != null ? String(user.savings_goal) : ''
   );
@@ -66,6 +67,9 @@ const PersonalInfoEdit: React.FC<PersonalInfoEditProps> = ({ onClose }) => {
       return;
     }
 
+    const sameSession = () => useStore.getState().sessionVersion === sessionVersion &&
+      useStore.getState().user?.id === user.id;
+    if (!sameSession()) return;
     // Update password if provided
     if (newPassword) {
       const { error: pwError } = await supabase.auth.updateUser({ password: newPassword });
@@ -76,7 +80,7 @@ const PersonalInfoEdit: React.FC<PersonalInfoEditProps> = ({ onClose }) => {
       }
     }
 
-    if (updated) {
+    if (updated && updated.id === user.id && sameSession()) {
       setUser(updated);
     }
     setIsSaving(false);
@@ -163,11 +167,18 @@ const PersonalInfoEdit: React.FC<PersonalInfoEditProps> = ({ onClose }) => {
               aria-label="Change avatar"
               className="w-28 h-28 sm:w-32 sm:h-32 rounded-[2rem] sm:rounded-[2.5rem] border-4 border-white shadow-xl shadow-[#FFDDD2] overflow-hidden cursor-pointer group"
             >
-              <img
-                src={tempAvatar || 'https://picsum.photos/seed/placeholder/200'}
-                className="w-full h-full object-cover group-hover:opacity-80 transition-opacity"
-                alt="Avatar"
-              />
+              {tempAvatar && tempAvatar !== failedAvatar ? (
+                <img
+                  src={tempAvatar}
+                  className="w-full h-full object-cover group-hover:opacity-80 transition-opacity"
+                  alt=""
+                  onError={() => setFailedAvatar(tempAvatar)}
+                />
+              ) : (
+                <span aria-hidden="true" className="grid place-items-center w-full h-full bg-[#006D77] text-white text-4xl font-black uppercase">
+                  {Array.from(fullName.trim() || user?.email || '?')[0]}
+                </span>
+              )}
               <div className={`absolute inset-0 flex items-center justify-center transition-opacity ${isUploading ? 'bg-black/30 opacity-100' : 'bg-black/10 opacity-0 group-hover:opacity-100'}`}>
                 {isUploading ? <Loader2 className="text-white animate-spin" size={28} /> : <Camera className="text-white" size={22} />}
               </div>
@@ -175,6 +186,7 @@ const PersonalInfoEdit: React.FC<PersonalInfoEditProps> = ({ onClose }) => {
 
             <button
               onClick={() => setShowAvatarPopup(true)}
+              aria-label="Change profile picture"
               className="absolute -bottom-2 -right-2 w-9 h-9 sm:w-10 sm:h-10 bg-[#E29578] rounded-xl sm:rounded-2xl flex items-center justify-center text-white shadow-lg border-2 border-white"
             >
               <Camera size={16} />

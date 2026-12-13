@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, FileText, Scale, ShieldCheck, UserCheck, CreditCard, Gavel } from 'lucide-react';
+import { ArrowLeft, FileText, Scale, ShieldCheck, UserCheck, Heart, Gavel } from 'lucide-react';
 import Header from './Header';
 import Footer from './Footer';
 
@@ -17,9 +17,9 @@ const TermsOfService: React.FC<TermsOfServiceProps> = ({ onBack }) => {
         <div className="absolute bottom-[-10%] left-[-20%] w-[50%] h-[50%] bg-[#006D77]/5 blur-[120px] rounded-full" />
       </div>
 
-      <Header onScrollToSignup={() => {}} />
+      <Header />
 
-      <main className="py-12 sm:py-16 md:py-20">
+      <main className="pt-24 pb-12 sm:pt-28 sm:pb-16">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Back Button */}
           <motion.button
@@ -57,7 +57,7 @@ const TermsOfService: React.FC<TermsOfServiceProps> = ({ onBack }) => {
                 The Pool Captain's <span className="italic font-serif text-[#E29578]">Accord</span>
               </h1>
               <p className="text-[#006D77]/50 font-black uppercase tracking-[0.3em] sm:tracking-[0.4em] text-[10px] sm:text-xs">
-                Official Terms of Service — Effective January 31, 2026
+                Terms of Service · Last updated December 12, 2026
               </p>
             </motion.div>
 
@@ -76,7 +76,7 @@ const TermsOfService: React.FC<TermsOfServiceProps> = ({ onBack }) => {
                   The Plain Language Summary
                 </h3>
                 <p className="text-lg sm:text-2xl font-black leading-tight">
-                  We're a pool management tool — not a gambling company. We never touch your money. You keep your winnings. We just help you stay organized and play fair.
+                  The app is free. Your pool buys its own tickets, manages contributions and keeps its winnings. Tipping to support the app is optional.
                 </p>
               </div>
               <div className="p-8 sm:p-12 bg-white border-2 sm:border-4 border-[#83C5BE]/30 rounded-[2.5rem] sm:rounded-[3.5rem] flex flex-col justify-center shadow-xl">
@@ -85,10 +85,10 @@ const TermsOfService: React.FC<TermsOfServiceProps> = ({ onBack }) => {
                 </h3>
                 <div className="space-y-3 sm:space-y-4">
                   {[
-                    { icon: <ShieldCheck size={18} />, text: 'We Never Handle Your Money' },
+                    { icon: <ShieldCheck size={18} />, text: 'Your Pool Controls Its Money' },
                     { icon: <UserCheck size={18} />, text: 'You Own Your Ticket Data' },
                     { icon: <Scale size={18} />, text: 'Fair & Transparent Pool Rules' },
-                    { icon: <CreditCard size={18} />, text: 'Cancel Anytime, No Tricks' }
+                    { icon: <Heart size={18} />, text: 'Tips Are Optional' }
                   ].map((p, i) => (
                     <div key={i} className="flex items-center gap-3 sm:gap-4 text-xs sm:text-sm font-black text-[#006D77] group">
                       <span className="w-9 h-9 sm:w-10 sm:h-10 bg-[#EDF6F9] rounded-xl flex items-center justify-center border-2 border-[#83C5BE]/20 text-[#006D77] group-hover:border-[#006D77]/40 transition-colors flex-shrink-0">
@@ -163,30 +163,35 @@ const TermsOfService: React.FC<TermsOfServiceProps> = ({ onBack }) => {
                 </Section>
 
                 {/* Section 3 */}
-                <Section number="03" title="Subscription & Payment Terms">
-                  <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">3.1 Subscription Tiers</h4>
+                <Section number="03" title="Free Access and Optional Tips">
+                  <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">3.1 Free Access</h4>
                   <p>
-                    The Service offers both free and paid subscription tiers. Paid subscriptions ("Premium" and "Pro") provide access to enhanced features as described on our pricing page.
+                    All features are free. We place no plan limits on the number of pools you can create or join, the members you can invite or the tickets you can track.
                   </p>
 
-                  <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">3.2 Billing and Payment</h4>
+                  <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">3.2 Pool Expenses and Winnings</h4>
                   <p>
-                    Paid subscriptions are billed in advance on a monthly or annual basis. Payment processing is handled by our third-party payment processor, Stripe, Inc.
+                    Your group arranges ticket purchases, pool contributions and payouts outside the Service. We take no share of your winnings.
+                  </p>
+                  <p className="mt-4">
+                    Only full payments received for a draw before its cutoff qualify. Members should log payments before the cutoff. Each confirmed payer, including the captain, gets one equal share. The split waits for the captain to review pending entries. If no payment qualifies, the prize stays unsplit.
+                  </p>
+                  <p className="mt-4">
+                    The captain may add a missed entry after the cutoff only if they verify that the pool received the full payment for that draw on time. Everyone in the pool gets an in-app notice.
+                  </p>
+                  <p className="mt-4">
+                    To change a finalized split, two members who paid and hold shares in that draw must approve. The captain and the member being added cannot vote. If only one reviewer qualifies, their approval is enough. If none qualify or any reviewer flags a dispute, the original shares stay frozen for manual review.
+                  </p>
+                  <p className="mt-4">
+                    The Service notifies the pool of changes and records revised shares and balance adjustments. Your group checks any payouts already made and settles differences outside the Service. The Service never transfers money.
                   </p>
 
-                  <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">3.3 Automatic Renewal</h4>
+                  <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">3.3 Optional Tips</h4>
                   <p>
-                    <strong>SUBSCRIPTIONS AUTOMATICALLY RENEW</strong> at the end of each billing period unless cancelled prior to the renewal date. You may cancel your subscription at any time through your account settings or by contacting customer support.
+                    You may leave a one-time tip to support the app through our payment provider’s checkout. Use only your own funds. Tips are voluntary and separate from pool contributions and prizes. Tipping has no effect on access, pool membership or winnings.
                   </p>
-
-                  <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">3.4 Refund Policy</h4>
-                  <p>
-                    Subscription fees are generally non-refundable except as required by applicable law. If you cancel your subscription, you will continue to have access to paid features until the end of your current billing period.
-                  </p>
-
-                  <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">3.5 Price Changes</h4>
-                  <p>
-                    We reserve the right to modify subscription prices at any time. Price changes will not affect your current subscription period but will apply upon renewal. We will provide reasonable notice of any price increases.
+                  <p className="mt-4">
+                    After a win, we may email the pool captain to congratulate the group and thank them for using the app. We include an invitation to support the app only when the captain has opted in.
                   </p>
                 </Section>
 

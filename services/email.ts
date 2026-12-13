@@ -98,7 +98,7 @@ export async function sendEmail(params: {
   html_body?: string;
   variables?: Record<string, string>;
   triggered_by?: string;
-}): Promise<{ data: { success: boolean; message_id?: string; log_id?: string } | null; error: string | null }> {
+}): Promise<{ data: { success: boolean; message_id?: string; log_id?: string; error?: string } | null; error: string | null }> {
   try {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.access_token) {
@@ -121,7 +121,7 @@ export async function sendEmail(params: {
 export async function getEmailLogs(options?: {
   limit?: number;
   offset?: number;
-  status?: string;
+  status?: EmailLog['status'];
 }): Promise<{ data: EmailLog[] | null; error: string | null }> {
   try {
     const limit = options?.limit || 50;

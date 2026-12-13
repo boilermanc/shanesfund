@@ -93,6 +93,8 @@ const AdminDashboard: React.FC = () => {
   const [logsError, setLogsError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [runningJob, setRunningJob] = useState<string | null>(null);
+  const [jobMessage, setJobMessage] = useState('');
   const [secondsAgo, setSecondsAgo] = useState(0);
 
   const t = getAdminTheme(isDark);
@@ -100,6 +102,27 @@ const AdminDashboard: React.FC = () => {
   useEffect(() => {
     loadDashboardData();
   }, []);
+
+  const runJob = async (job: 'fetch-lottery-results' | 'check-wins' | 'update-jackpots') => {
+    if (runningJob) return;
+    if (job === 'check-wins' && !window.confirm('Check outstanding draws and retry pending captain emails? Eligible winners may be notified.')) return;
+    setRunningJob(job);
+    setJobMessage('Working…');
+    try {
+      const { data, error } = await supabase.functions.invoke(job, { body: {} });
+      if (error || data?.success !== true) throw new Error();
+      const summary = job === 'check-wins'
+        ? `${data.checked_count} tickets checked. ${data.wins_found} wins. ${data.captain_emails?.sent ?? 0} captain emails accepted.`
+        : job === 'fetch-lottery-results' ? `${data.draws_processed} draws processed.`
+          : `${data.updated.length} jackpot estimates updated.`;
+      setJobMessage(summary);
+    } catch {
+      setJobMessage('The operation did not complete successfully. Check the function and email logs before retrying.');
+    } finally {
+      setRunningJob(null);
+      void loadDashboardData(true);
+    }
+  };
 
   // Auto-refresh every 60 seconds
   useEffect(() => {
@@ -213,7 +236,7 @@ const AdminDashboard: React.FC = () => {
             <AlertCircle size={14} className="text-red-500 shrink-0" />
             <p className="text-red-500 text-sm">{statsError}</p>
           </div>
-          <button onClick={loadDashboardData} className="flex items-center gap-1 text-red-500 hover:text-red-400 text-xs font-medium shrink-0">
+          <button onClick={() => loadDashboardData()} className="flex items-center gap-1 text-red-500 hover:text-red-400 text-xs font-medium shrink-0">
             <RefreshCw size={12} />
             Retry
           </button>
@@ -265,7 +288,7 @@ const AdminDashboard: React.FC = () => {
                   <AlertCircle size={14} className="text-red-500 shrink-0" />
                   <p className="text-red-500 text-sm">{healthError}</p>
                 </div>
-                <button onClick={loadDashboardData} className="flex items-center gap-1 text-red-500 hover:text-red-400 text-xs font-medium shrink-0">
+                <button onClick={() => loadDashboardData()} className="flex items-center gap-1 text-red-500 hover:text-red-400 text-xs font-medium shrink-0">
                   <RefreshCw size={12} />
                   Retry
                 </button>
@@ -316,7 +339,7 @@ const AdminDashboard: React.FC = () => {
                   <AlertCircle size={14} className="text-red-500 shrink-0" />
                   <p className="text-red-500 text-sm">{logsError}</p>
                 </div>
-                <button onClick={loadDashboardData} className="flex items-center gap-1 text-red-500 hover:text-red-400 text-xs font-medium shrink-0">
+                <button onClick={() => loadDashboardData()} className="flex items-center gap-1 text-red-500 hover:text-red-400 text-xs font-medium shrink-0">
                   <RefreshCw size={12} />
                   Retry
                 </button>
@@ -363,19 +386,18 @@ const AdminDashboard: React.FC = () => {
       <div className={`${t.cardBg} border ${t.cardBorder} rounded-lg p-4`}>
         <h2 className={`text-sm font-medium ${t.textPrimary} mb-3`}>Quick Actions</h2>
         <div className="flex flex-wrap gap-2">
-          <button className={`px-3 py-1.5 ${t.buttonBg} ${t.buttonText} text-sm rounded-md transition-colors`}>
-            Fetch Lottery Results
-          </button>
-          <button className={`px-3 py-1.5 ${t.buttonBg} ${t.buttonText} text-sm rounded-md transition-colors`}>
-            Check Winners
-          </button>
-          <button className={`px-3 py-1.5 ${t.buttonBg} ${t.buttonText} text-sm rounded-md transition-colors`}>
-            Generate Metrics
-          </button>
-          <button className={`px-3 py-1.5 ${t.buttonBg} ${t.buttonText} text-sm rounded-md transition-colors`}>
-            Clear Cache
-          </button>
+          {([
+            ['fetch-lottery-results', 'Fetch Lottery Results'],
+            ['check-wins', 'Check Winners'],
+            ['update-jackpots', 'Update Jackpot Estimates'],
+          ] as const).map(([job, title]) => (
+            <button key={job} disabled={!!runningJob} onClick={() => runJob(job)}
+              className={`px-3 py-1.5 ${t.buttonBg} ${t.buttonText} rounded-md text-sm disabled:opacity-50`}>
+              {runningJob === job ? 'Running…' : title}
+            </button>
+          ))}
         </div>
+        <p role="status" className={`mt-2 text-sm ${t.textMuted}`}>{jobMessage}</p>
       </div>
     </div>
   );

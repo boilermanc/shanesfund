@@ -2,6 +2,74 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronDown, HelpCircle } from 'lucide-react';
 
+export const poolFAQs = [
+  {
+    category: 'Getting Started',
+    question: 'Is the whole app free?',
+    answer: 'Yes. Every feature is free for every member. You can create as many pools, invite as many people and track as many tickets as you like. Your group still buys its own tickets outside the app.'
+  },
+  {
+    category: 'Winnings & Money',
+    question: 'Who gets a share when a pool wins?',
+    answer: 'Pay in full and log your payment before that draw’s cutoff. Each confirmed payer gets one equal share, including the captain. Your group handles payouts outside the app.'
+  },
+  {
+    category: 'Winnings & Money',
+    question: 'What if I paid on time but forgot to log it?',
+    answer: 'Ask your captain to verify that the pool received your full payment for that draw before the cutoff. If they add the missed entry, everyone in the pool gets an in-app notice. A finalized split stays unchanged during review.'
+  },
+  {
+    category: 'Winnings & Money',
+    question: 'Who can approve a change to a finalized split?',
+    answer: 'Two members who paid and have shares in that draw must approve in the draw’s ledger. The captain and the member being added cannot vote. If only one reviewer qualifies, their approval is enough. If no one qualifies or any reviewer flags a dispute, the original shares stay frozen for manual review.'
+  },
+  {
+    category: 'Winnings & Money',
+    question: 'What if we already paid out the prize?',
+    answer: 'Everyone in the pool gets an in-app notice when the split changes. The ledger tracks revised shares and the difference from the previous split. Check what your group already paid and settle any difference outside the app. The app never moves money.'
+  },
+  {
+    category: 'Winnings & Money',
+    question: 'Why is a split on hold?',
+    answer: 'The captain needs to review all payments recorded for that draw. They can confirm or reject them after the cutoff. The app leaves the prize unsplit if no payment qualifies.'
+  },
+  {
+    category: 'Winnings & Money',
+    question: 'Do you take a cut of winnings?',
+    answer: 'No. Your pool keeps its winnings. After a win, we may email the captain to say congratulations and thank you. We include a link to our support page only if the captain has opted in.'
+  },
+  {
+    category: 'Winnings & Money',
+    question: 'How can I support the app?',
+    answer: 'Captains can opt in to a support link under Profile → Notification Settings. When available, it lets you leave a one-time tip using your own money. Tipping has no effect on access to the app.'
+  },
+  {
+    category: 'Getting Started',
+    question: 'How do I invite people to my pool?',
+    answer: 'Create a pool and share its invite link with your group by text, email or your favorite messaging app.'
+  },
+  {
+    category: 'Tickets & Scanning',
+    question: 'Can I buy lottery tickets here?',
+    answer: 'No. Your group buys tickets separately and uses the app to keep track of them. Check the lottery rules where you play before starting a pool.'
+  },
+  {
+    category: 'Tickets & Scanning',
+    question: 'Which lotteries can I track?',
+    answer: 'You can track Powerball and Mega Millions tickets.'
+  },
+  {
+    category: 'Tickets & Scanning',
+    question: 'How does ticket scanning work?',
+    answer: 'Take a photo of your ticket. Check the numbers and draw date against the printed ticket, correct any mistakes and save the plays to your pool.'
+  },
+  {
+    category: 'Privacy',
+    question: 'What can other pool members see?',
+    answer: 'Members can see your pool’s tickets and numbers, who’s in the pool and which contributions the captain has confirmed. See our Privacy Policy for details.'
+  }
+];
+
 interface FAQItemProps {
   question: string;
   answer: string;
@@ -20,6 +88,7 @@ const FAQItem: React.FC<FAQItemProps> = ({ question, answer, isOpen, onToggle, i
       className="border-b border-[#006D77]/10 last:border-b-0"
     >
       <button
+        aria-expanded={isOpen}
         onClick={onToggle}
         className="w-full py-5 sm:py-6 flex items-center justify-between text-left group"
       >
@@ -59,33 +128,6 @@ const FAQItem: React.FC<FAQItemProps> = ({ question, answer, isOpen, onToggle, i
 const FAQ: React.FC = () => {
   const [openIndex, setOpenIndex] = useState<number | null>(0);
 
-  const faqs = [
-    {
-      question: 'Is this legal?',
-      answer: 'Yes! Shane\'s Retirement Fund is a management tool for lottery pools, not a gambling operator. We don\'t sell tickets or handle money for lottery purchases. We simply help you organize and track your pool\'s activities transparently.'
-    },
-    {
-      question: 'Do you take a cut of winnings?',
-      answer: 'Absolutely not. We\'re a subscription-based service. When your pool wins, 100% of the winnings go to you and your pool members. We never touch your prize money.'
-    },
-    {
-      question: 'How does ticket scanning work?',
-      answer: 'Simply open the app and take a photo of your lottery ticket. Our OCR (Optical Character Recognition) technology automatically reads the numbers and adds them to your pool. It works with most major lottery tickets including Powerball and Mega Millions.'
-    },
-    {
-      question: 'What lotteries do you support?',
-      answer: 'At launch, we\'ll support Powerball and Mega Millions - the two biggest lottery games in the US. We\'re planning to add more state lotteries and games based on user demand.'
-    },
-    {
-      question: 'How do I invite people to my pool?',
-      answer: 'After creating a pool, you\'ll get a unique invite link that you can share via text, email, or any messaging app. When someone clicks the link, they can join your pool with just a few taps. No complicated signup process required.'
-    },
-    {
-      question: 'Is my data secure?',
-      answer: 'Security is our top priority. We use industry-standard encryption for all data transmission and storage. Your personal information is never sold or shared with third parties. We\'re also SOC 2 compliant and undergo regular security audits.'
-    }
-  ];
-
   return (
     <section id="faq" className="py-16 sm:py-20 md:py-28 bg-white">
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -110,7 +152,7 @@ const FAQ: React.FC = () => {
 
         {/* FAQ List */}
         <div className="bg-[#EDF6F9] rounded-[1.5rem] sm:rounded-[2rem] p-4 sm:p-6 md:p-8">
-          {faqs.map((faq, index) => (
+          {poolFAQs.map((faq, index) => (
             <FAQItem
               key={index}
               question={faq.question}

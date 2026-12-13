@@ -1,15 +1,19 @@
+import { getRecordedShares } from './allocations';
+import { splitNote } from '../utils/shares';
 import { supabase } from '../lib/supabase';
 import type { WinningWithTicket } from '../types/database';
 
 export interface MonthlyWinning {
   label: string;
   value: number;
+  pending: boolean;
 }
 
 export interface WinningTicketDetail {
   game: string;
   date: string;
   prize: string;
+  splitNote: string | null;
   numbers: number[];
   bonus: number;
 }
@@ -18,6 +22,7 @@ export interface PoolStat {
   name: string;
   totalWins: number;
   winCount: number;
+  pending: boolean;
   ticketCount: number;
   gameType: 'powerball' | 'mega_millions';
 }
@@ -25,6 +30,8 @@ export interface PoolStat {
 export interface InsightsData {
   totalWinnings: number;
   personalShare: number;
+  unsettledShares: boolean;
+  pendingPrizes: boolean;
   totalContributed: number;
   monthlyWinnings: MonthlyWinning[];
   winningTickets: Record<string, WinningTicketDetail[]>;
@@ -42,8 +49,7 @@ function formatGameType(gameType: string): string {
 }
 
 function getMonthKey(dateString: string): string {
-  const date = new Date(dateString);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+  return dateString.slice(0, 7);
 }
 
 function formatMonthLabel(key: string, spansYears: boolean): string {
@@ -56,8 +62,8 @@ function formatMonthLabel(key: string, spansYears: boolean): string {
 }
 
 function formatShortDate(dateString: string): string {
-  const date = new Date(dateString);
-  return `${MONTH_LABELS[date.getMonth()]} ${date.getDate()}`;
+  const [, month, day] = dateString.split('-');
+  return `${MONTH_LABELS[Number(month) - 1]} ${Number(day)}`;
 }
 
 export async function getUserInsights(
@@ -74,12 +80,22 @@ export async function getUserInsights(
       return { data: null, error: memberError.message };
     }
 
-    if (!memberships || memberships.length === 0) {
+    const [recorded, contributionsResult] = await Promise.all([
+      getRecordedShares(userId),
+      supabase.from('contributions').select('amount').eq('user_id', userId).eq('status', 'confirmed'),
+    ]);
+    if (recorded.error || contributionsResult.error) {
+      return { data: null, error: recorded.error || contributionsResult.error!.message };
+    }
+    const totalContributed = (contributionsResult.data ?? []).reduce((sum, row) => sum + Number(row.amount), 0);
+    if (!memberships?.length) {
       return {
         data: {
           totalWinnings: 0,
-          personalShare: 0,
-          totalContributed: 0,
+          personalShare: recorded.total,
+          unsettledShares: recorded.pending,
+          pendingPrizes: false,
+          totalContributed,
           monthlyWinnings: [],
           winningTickets: {},
           poolStats: [],
@@ -115,36 +131,7 @@ export async function getUserInsights(
       (pools || []).map((p) => [p.id, { name: p.name, gameType: p.game_type }])
     );
 
-    // 4. Get user's total contributions (only confirmed ones count)
-    // Try with status filter first; fall back without it if the column doesn't exist yet
-    let contributions: { amount: number }[] | null = null;
-    const { data: contribData, error: contribError } = await supabase
-      .from('contributions')
-      .select('amount')
-      .eq('user_id', userId)
-      .eq('status', 'confirmed');
-
-    if (contribError) {
-      // status column may not exist yet — retry without the filter
-      const { data: fallbackData, error: fallbackError } = await supabase
-        .from('contributions')
-        .select('amount')
-        .eq('user_id', userId);
-
-      if (fallbackError) {
-        return { data: null, error: fallbackError.message };
-      }
-      contributions = fallbackData;
-    } else {
-      contributions = contribData;
-    }
-
-    const totalContributed = (contributions || []).reduce(
-      (sum, c) => sum + (c.amount || 0),
-      0
-    );
-
-    // 5. Get total ticket counts per pool (for win rate calculation)
+    // 4. Get total ticket counts per pool (for win rate calculation)
     const { data: ticketRows, error: ticketError } = await supabase
       .from('tickets')
       .select('pool_id')
@@ -167,22 +154,18 @@ export async function getUserInsights(
       0
     );
 
-    const personalShare = winningsData.reduce((sum, w) => {
-      if (w.per_member_share != null) {
-        return sum + w.per_member_share;
-      }
-      if (w.contributing_members && w.contributing_members > 0) {
-        return sum + (w.prize_amount || 0) / w.contributing_members;
-      }
-      return sum + (w.prize_amount || 0);
-    }, 0);
+    const personalShare = recorded.total;
+    const unsettledShares = recorded.pending || winningsData.some(win => splitNote(win) !== null);
+    const pendingPrizes = winningsData.some(win => win.prize_amount == null);
 
     // Monthly winnings — bucket by year-month key to avoid cross-year collisions
     const monthMap = new Map<string, number>();
+    const pendingMonths = new Set<string>();
     const ticketsByKey = new Map<string, WinningTicketDetail[]>();
 
     for (const w of winningsData) {
       const key = getMonthKey(w.draw_date);
+      if (w.prize_amount == null) pendingMonths.add(key);
       monthMap.set(key, (monthMap.get(key) || 0) + (w.prize_amount || 0));
 
       const ticket = (w as WinningWithTicket).tickets;
@@ -191,7 +174,8 @@ export async function getUserInsights(
         existing.push({
           game: formatGameType(ticket.game_type),
           date: formatShortDate(w.draw_date),
-          prize: formatCurrency(w.prize_amount ?? 0),
+          prize: w.prize_amount == null ? 'Prize pending' : formatCurrency(w.prize_amount),
+          splitNote: splitNote(w),
           numbers: ticket.numbers || [],
           bonus: ticket.bonus_number || 0,
         });
@@ -213,18 +197,21 @@ export async function getUserInsights(
     const recentMonths: MonthlyWinning[] = recentKeys.map(key => ({
       label: formatMonthLabel(key, spansYears),
       value: monthMap.get(key) || 0,
+      pending: pendingMonths.has(key),
     }));
 
     // Per-pool stats
     const poolWinMap = new Map<
       string,
-      { totalWins: number; winCount: number }
+      { totalWins: number; winCount: number; pending: boolean }
     >();
     for (const w of winningsData) {
       const existing = poolWinMap.get(w.pool_id) || {
         totalWins: 0,
         winCount: 0,
+        pending: false,
       };
+      if (w.prize_amount == null) existing.pending = true;
       existing.totalWins += (w.prize_amount || 0);
       existing.winCount += 1;
       poolWinMap.set(w.pool_id, existing);
@@ -238,6 +225,7 @@ export async function getUserInsights(
           name: pool.name,
           totalWins: stats.totalWins,
           winCount: stats.winCount,
+          pending: stats.pending,
           ticketCount: ticketCounts.get(poolId) || 0,
           gameType: pool.gameType as 'powerball' | 'mega_millions',
         });
@@ -260,6 +248,8 @@ export async function getUserInsights(
       data: {
         totalWinnings,
         personalShare,
+        unsettledShares,
+        pendingPrizes,
         totalContributed,
         monthlyWinnings: recentMonths,
         winningTickets,

@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Mail, Lock, User as UserIcon, ArrowRight, Loader2 } from 'lucide-react';
-import { useStore } from '../store/useStore';
 import { signIn, signUp } from '../services/auth';
+import ShaneMascot from './ShaneMascot';
 const AuthScreen: React.FC = () => {
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
@@ -10,7 +10,6 @@ const AuthScreen: React.FC = () => {
   const [fullName, setFullName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { setAuthenticated, setUser } = useStore();
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -18,15 +17,11 @@ const AuthScreen: React.FC = () => {
     try {
       if (isLogin) {
         // Sign in
-        const { user, error } = await signIn(email, password);
+        const { error } = await signIn(email, password);
         if (error) {
           setError(error.message);
           setIsLoading(false);
           return;
-        }
-        if (user) {
-          setUser(user);
-          setAuthenticated(true);
         }
       } else {
         // Sign up
@@ -41,10 +36,7 @@ const AuthScreen: React.FC = () => {
           setIsLoading(false);
           return;
         }
-        if (user) {
-          setUser(user);
-          setAuthenticated(true);
-        } else {
+        if (!user) {
           // Email confirmation may be required
           setError('Please check your email to confirm your account');
         }
@@ -70,7 +62,7 @@ const AuthScreen: React.FC = () => {
             animate={{ scale: 1, opacity: 1 }}
             transition={{ type: 'spring', damping: 12 }}
           >
-            <img src="/logo.png" alt="Shane's Retirement Fund" className="h-28 sm:h-40 w-auto" />
+            <ShaneMascot size="lg" expression={isLogin ? 'normal' : 'happy'} />
           </motion.div>
         </div>
         {/* Title */}

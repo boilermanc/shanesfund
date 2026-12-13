@@ -18,8 +18,9 @@ const mockNumbers = [7, 14, 21, 35, 42];
 const mockBonus = 19;
 
 const PayoffStep: React.FC<PayoffStepProps> = ({ wizardData }) => {
-  const { user, setOnboarded } = useStore();
+  const { user, setOnboarded, sessionVersion } = useStore();
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   const isMega = wizardData.preferredGame === 'megamillions';
   const gameName = isMega ? 'Mega Millions' : 'Powerball';
@@ -37,18 +38,23 @@ const PayoffStep: React.FC<PayoffStepProps> = ({ wizardData }) => {
   }, []);
 
   const handleComplete = async () => {
+    if (!user || saving) return;
     setSaving(true);
+    setSaveFailed(false);
     try {
-      if (user?.id) {
-        await supabase
-          .from('users')
-          .update({ onboarding_completed: true })
-          .eq('id', user.id);
+      const { data, error } = await supabase
+        .from('users')
+        .update({ onboarding_completed: true })
+        .eq('id', user.id)
+        .select('id, onboarding_completed')
+        .single();
+      if (error || data?.id !== user.id || !data.onboarding_completed) {
+        setSaveFailed(true);
+        return;
       }
-      setOnboarded(true);
-    } catch (err) {
-      console.error('Failed to save onboarding:', err);
-      setOnboarded(true);
+      if (useStore.getState().sessionVersion === sessionVersion) setOnboarded(true);
+    } catch {
+      setSaveFailed(true);
     } finally {
       setSaving(false);
     }
@@ -118,12 +124,17 @@ const PayoffStep: React.FC<PayoffStepProps> = ({ wizardData }) => {
 
         {/* Your share */}
         <div className="mt-3 bg-[#EDF6F9] rounded-xl p-3 text-center">
-          <p className="text-[10px] font-black text-[#83C5BE] uppercase tracking-widest">Your Share (4-way split)</p>
+          <p className="text-[10px] font-black text-[#006D77] uppercase tracking-widest">Your share with 4 confirmed payers</p>
           <p className="text-xl sm:text-2xl font-black text-[#E29578] tracking-tight">$12,500</p>
         </div>
       </motion.div>
 
       {/* CTA */}
+      {saveFailed && (
+        <p role="alert" className="mb-3 text-sm font-bold text-red-800">
+          We couldn’t save your progress. Check your connection and try again.
+        </p>
+      )}
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -142,7 +153,7 @@ const PayoffStep: React.FC<PayoffStepProps> = ({ wizardData }) => {
             </>
           ) : (
             <>
-              Start Winning!
+              {saveFailed ? 'Try again' : 'Start Winning!'}
               <ArrowRight size={22} strokeWidth={3} />
             </>
           )}

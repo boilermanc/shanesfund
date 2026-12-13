@@ -371,3 +371,9 @@ entrypoint = "./functions/check-wins/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/fetch-lottery-results/index.ts"
+
+# The scheduled caller supplies x-cron-secret. lotteryRequest also checks admin access.
+[functions.update-jackpots]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/update-jackpots/index.ts"

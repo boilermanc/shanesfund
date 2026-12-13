@@ -6,7 +6,7 @@ import type { Notification } from '../types/database';
 
 interface NotificationPanelProps {
   onClose: () => void;
-  onOpenPool?: (poolId: string) => void;
+  onOpenPool?: (poolId: string, drawDate?: string, review?: boolean) => void;
 }
 
 function timeAgo(dateString: string): string {
@@ -72,10 +72,17 @@ const NOTIFICATION_CONFIG: Record<string, {
 const NotificationCard: React.FC<{
   notification: Notification;
   onMarkRead: (id: string) => void;
-  onOpenPool?: (poolId: string) => void;
+  onOpenPool?: NotificationPanelProps['onOpenPool'];
 }> = ({ notification, onMarkRead, onOpenPool }) => {
   const config = NOTIFICATION_CONFIG[notification.type] || NOTIFICATION_CONFIG.system;
-  const data = (notification.data || {}) as Record<string, any>;
+  const data = (notification.data || {}) as Record<string, unknown>;
+  const poolId = typeof data.pool_id === 'string' ? data.pool_id : undefined;
+  const canOpenLedger = useStore(state => state.pools.some(pool => pool.id === poolId));
+  const isReview = data.kind === 'split_revised' || data.kind === 'split_disputed' ||
+    (data.kind === 'missed_payment' && data.outcome === 'review_required');
+  const ledgerDate = notification.type === 'payment' &&
+    (isReview || data.kind === 'split_review' || data.kind === 'no_eligible_payments' || data.kind === 'missed_payment') &&
+    typeof data.draw_date === 'string' ? data.draw_date : undefined;
 
   const handleClick = () => {
     if (!notification.read) {
@@ -96,41 +103,41 @@ const NotificationCard: React.FC<{
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <h4 className={`text-xs sm:text-sm text-[#006D77] truncate ${notification.read ? 'font-semibold' : 'font-bold'}`}>
+            <h4 className={`text-xs sm:text-sm text-[#006D77] break-words ${notification.read ? 'font-semibold' : 'font-bold'}`}>
               {notification.title}
             </h4>
             <span className="text-[9px] text-[#83C5BE] font-bold uppercase tracking-wider shrink-0">
               {timeAgo(notification.created_at)}
             </span>
           </div>
-          <p className={`text-[10px] sm:text-[11px] text-[#83C5BE] leading-tight mt-0.5 ${notification.read ? 'font-normal' : 'font-bold'}`}>
+          <p className={`text-xs text-[#006D77] break-words leading-relaxed mt-1 ${notification.read ? 'font-normal' : 'font-bold'}`}>
             {notification.message}
           </p>
 
           {/* Win-specific: prize amount */}
-          {notification.type === 'win' && data.prize_amount && (
+          {notification.type === 'win' && typeof data.prize_amount === 'number' && (
             <div className="mt-2 flex items-center gap-2">
               <span className="text-sm sm:text-base font-black text-[#10B981]">
-                ${Number(data.prize_amount).toFixed(2)}
+                Pool win ${data.prize_amount.toFixed(2)}
               </span>
-              {data.per_member_share && (
+              {typeof data.allocated_share === 'number' && (
                 <span className="text-[10px] text-[#83C5BE] font-bold">
-                  Your share: ${Number(data.per_member_share).toFixed(2)}
+                  Original share ${data.allocated_share.toFixed(2)}
                 </span>
               )}
             </div>
           )}
 
-          {/* Win-specific: view pool button */}
-          {notification.type === 'win' && data.pool_id && onOpenPool && (
+          {(notification.type === 'win' || (ledgerDate && (canOpenLedger || isReview))) && poolId && onOpenPool && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenPool(data.pool_id);
+                handleClick();
+                onOpenPool(poolId, ledgerDate, isReview);
               }}
-              className="mt-2 text-[10px] font-black text-[#006D77] uppercase tracking-wider px-3 py-1.5 rounded-lg bg-[#D1FAE5] border border-[#10B981]/30 hover:bg-[#10B981] hover:text-white transition-colors"
+              className="mt-2 min-h-11 text-xs font-black text-[#006D77] px-4 rounded-xl bg-[#D1FAE5] border border-[#10B981]/30 hover:bg-[#006D77] hover:text-white transition-colors"
             >
-              View Pool
+              {isReview ? 'View split review' : ledgerDate ? (data.kind === 'split_review' ? 'Review payments' : 'View ledger') : 'View Pool'}
             </button>
           )}
         </div>

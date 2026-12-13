@@ -17,9 +17,9 @@ const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack }) => {
         <div className="absolute bottom-[-10%] left-[-20%] w-[50%] h-[50%] bg-[#E29578]/10 blur-[120px] rounded-full" />
       </div>
 
-      <Header onScrollToSignup={() => {}} />
+      <Header />
 
-      <main className="py-12 sm:py-16 md:py-20">
+      <main className="pt-24 pb-12 sm:pt-28 sm:pb-16">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Back Button */}
           <motion.button
@@ -57,7 +57,7 @@ const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack }) => {
                 The Guardian's <span className="italic font-serif text-[#E29578]">Pledge</span>
               </h1>
               <p className="text-[#006D77]/50 font-black uppercase tracking-[0.3em] sm:tracking-[0.4em] text-[10px] sm:text-xs">
-                Official Privacy Policy — Effective January 31, 2026
+                Privacy Policy · Last updated December 12, 2026
               </p>
             </motion.div>
 
@@ -132,7 +132,8 @@ const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack }) => {
                     <li><strong>Profile Information:</strong> Profile picture and any other optional information you choose to provide.</li>
                     <li><strong>Pool Information:</strong> Pool names, descriptions, lottery game preferences, and member information.</li>
                     <li><strong>Ticket Information:</strong> Lottery ticket numbers, draw dates, ticket images, and associated pool data.</li>
-                    <li><strong>Payment Information:</strong> Billing address and payment details processed through our third-party payment processor (Stripe). We do not directly store credit card numbers.</li>
+                    <li>We record contribution amounts and payment confirmations. For missed entries, we also record when the pool received payment, the payment method and the captain’s verification note. The app does not collect pool funds.</li>
+                    <li>When a finalized split is reviewed, we record approvals, disputes and any changes to shares and balances.</li>
                     <li><strong>Communications:</strong> Information you provide when contacting customer support or providing feedback.</li>
                   </ul>
 
@@ -155,9 +156,10 @@ const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack }) => {
                 <Section number="02" title="How We Use Your Information">
                   <p>We use the information we collect for the following purposes:</p>
                   <ul className="space-y-2 sm:space-y-3 mt-4">
-                    <li><strong>Service Provision:</strong> To provide, maintain, and improve the Service, including processing transactions and managing your account.</li>
+                    <li>We use your account, pool and ticket information to run the Service and compare ticket numbers with draw results.</li>
                     <li><strong>Communications:</strong> To send you service-related communications, including confirmations, technical notices, security alerts, and support messages.</li>
                     <li><strong>Notifications:</strong> To send push notifications about pool activity, lottery results, and winning tickets (you can opt out in your device settings).</li>
+                    <li>After a win, we may use the pool captain’s account email to congratulate the group and thank the captain. We include an invitation to support the app with an optional tip only if the captain has opted in. This preference is off by default.</li>
                     <li><strong>Analytics:</strong> To analyze usage patterns and trends to improve the Service and develop new features.</li>
                     <li><strong>Security:</strong> To detect, prevent, and respond to fraud, abuse, security risks, and technical issues.</li>
                     <li><strong>Legal Compliance:</strong> To comply with applicable laws, regulations, and legal processes.</li>
@@ -176,6 +178,7 @@ const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack }) => {
                   <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">3.1 With Pool Members</h4>
                   <p>
                     When you participate in a lottery pool, certain information (such as your display name, profile picture, and contribution status) will be visible to other members of that pool. Ticket images and numbers are shared with all pool members for transparency.
+                    Everyone in the pool gets an in-app notice when the captain adds a missed entry or a split changes. The ledger shows when the pool received the payment and when the captain logged it.
                   </p>
 
                   <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">3.2 With Service Providers</h4>
@@ -195,8 +198,8 @@ const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack }) => {
                           <td className="px-4 sm:px-5 py-3 sm:py-4">Database hosting, authentication, and file storage</td>
                         </tr>
                         <tr className="bg-[#EDF6F9]/30 border-b border-[#83C5BE]/10">
-                          <td className="px-4 sm:px-5 py-3 sm:py-4 font-bold">Stripe</td>
-                          <td className="px-4 sm:px-5 py-3 sm:py-4">Payment processing and subscription management</td>
+                          <td className="px-4 sm:px-5 py-3 sm:py-4 font-bold">Email delivery provider</td>
+                          <td className="px-4 sm:px-5 py-3 sm:py-4">Delivering account messages and win notifications to pool captains</td>
                         </tr>
                         <tr className="border-b border-[#83C5BE]/10">
                           <td className="px-4 sm:px-5 py-3 sm:py-4 font-bold">Analytics Providers</td>
@@ -260,9 +263,9 @@ const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack }) => {
                     You may access, update, or delete your account information at any time through your account settings. If you wish to delete your account entirely, you may do so through the app or by contacting us at <a href="mailto:privacy@shanesretirementfund.com" className="text-[#E29578] font-bold hover:underline">privacy@shanesretirementfund.com</a>.
                   </p>
 
-                  <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">6.2 Push Notifications</h4>
+                  <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">6.2 Notifications and Support Invitations</h4>
                   <p>
-                    You can opt out of receiving push notifications by adjusting the notification settings on your mobile device or within the app.
+                    You can turn off push notifications in the app or on your device. You can turn invitations to support the app on or off in the app’s notification settings at any time.
                   </p>
 
                   <h4 className="text-base sm:text-lg font-black text-[#006D77] mt-5 sm:mt-6 mb-3">6.3 California Residents (CCPA Rights)</h4>
@@ -306,7 +309,7 @@ const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack }) => {
                 {/* Section 8 */}
                 <Section number="08" title="Third-Party Links & Services">
                   <p>
-                    The Service may contain links to third-party websites or services that are not owned or controlled by us. We are not responsible for the privacy practices of such third parties. We encourage you to review the privacy policies of any third-party services you access.
+                    If you choose to leave a one-time tip on our support page, a payment provider hosts the checkout and collects your payment details. Review the provider’s privacy policy before entering payment information.
                   </p>
                 </Section>
 
@@ -320,7 +323,7 @@ const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack }) => {
                 {/* Section 10 */}
                 <Section number="10" title="Changes to This Privacy Policy">
                   <p>
-                    We may update this Privacy Policy from time to time. We will notify you of any material changes by posting the new Privacy Policy on this page and updating the "Effective Date" at the top of this policy. For material changes, we will also provide notice through the app or via email. Your continued use of the Service after such modifications constitutes your acknowledgment of the modified Privacy Policy.
+                    We may update this Privacy Policy from time to time. We will notify you of any material changes by posting the new Privacy Policy on this page and updating the date at the top of this policy. For material changes, we will also provide notice through the app or via email. Your continued use of the Service after such modifications constitutes your acknowledgment of the modified Privacy Policy.
                   </p>
                 </Section>
 
@@ -356,9 +359,9 @@ const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack }) => {
                           <td className="px-3 sm:px-4 py-3">Contract performance</td>
                         </tr>
                         <tr className="bg-[#EDF6F9]/30 border-b border-[#83C5BE]/10">
-                          <td className="px-3 sm:px-4 py-3 font-bold">Commercial Info</td>
-                          <td className="px-3 sm:px-4 py-3">Subscription data</td>
-                          <td className="px-3 sm:px-4 py-3">Billing, support</td>
+                          <td className="px-3 sm:px-4 py-3 font-bold">Pool activity</td>
+                          <td className="px-3 sm:px-4 py-3">Tickets, contributions, results</td>
+                          <td className="px-3 sm:px-4 py-3">Pool tracking and win notifications</td>
                           <td className="px-3 sm:px-4 py-3">Contract performance</td>
                         </tr>
                         <tr className="border-b border-[#83C5BE]/10">

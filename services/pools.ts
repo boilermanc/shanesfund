@@ -1,8 +1,11 @@
+import { calculatePrize, determinePrizeTier, isValidDraw, type Game } from '../supabase/functions/_shared/gameRules.ts';
+import type { Database, Ticket } from '../types/database';
 import { supabase } from '../lib/supabase';
 import type { Pool, PoolMember, PoolMemberWithUser, Contribution, ContributionWithUser, InsertTables, UpdateTables } from '../types/database';
 import { sendNotification } from './notifications';
 import type { LotteryDraw } from './lottery';
-import { getUncheckedTickets, markTicketChecked } from './tickets';
+import { getUncheckedTickets } from './tickets';
+import { getNextDrawDateKey } from '../utils/drawSchedule';
 
 // Fire-and-forget: log a user action to activity_log for the social feed.
 // Auto-fetches pool name if pool_id is provided and pool_name isn't in details.
@@ -38,14 +41,14 @@ async function logActivity(
 
 export interface PoolWithMembers extends Pool {
   members_count?: number;
-  pool_members?: PoolMember[];
+  pool_members?: (PoolMember & { users?: Partial<PoolMemberWithUser['users']> | null })[];
 }
 // Get all pools for the current user
 export const getUserPools = async (userId: string): Promise<{ data: PoolWithMembers[] | null; error: string | null }> => {
   try {
     const { data, error } = await supabase
       .from('pools')
-      .select('*, pool_members!inner(user_id, role)')
+      .select('*, pool_members!inner(id, pool_id, user_id, role, joined_at)')
       .eq('pool_members.user_id', userId)
       .in('status', ['active', 'archived']);
     if (error) {
@@ -72,11 +75,11 @@ export const getUserPools = async (userId: string): Promise<{ data: PoolWithMemb
   }
 };
 // Get a single pool by ID
-export const getPool = async (poolId: string): Promise<{ data: PoolWithMembers | null; error: string | null }> => {
+export const getPool = async (poolId: string): Promise<{ data: (Pool & { members_count: number; pool_members: PoolMemberWithUser[] }) | null; error: string | null }> => {
   try {
     const { data, error } = await supabase
       .from('pools')
-      .select('*, pool_members(id, user_id, role, joined_at, users(id, display_name, avatar_url, email))')
+      .select('*, pool_members(id, pool_id, user_id, role, joined_at, users(id, display_name, avatar_url, email))')
       .eq('id', poolId)
       .single();
     if (error) {
@@ -172,7 +175,7 @@ export const unarchivePool = async (poolId: string): Promise<{ error: string | n
 export const joinPoolByCode = async (
   inviteCode: string,
   userId: string
-): Promise<{ data: Pool | null; error: string | null }> => {
+): Promise<{ data: PoolWithMembers | null; error: string | null }> => {
   try {
     const { data: pool, error: poolError } = await supabase
       .from('pools')
@@ -203,7 +206,9 @@ export const joinPoolByCode = async (
       return { data: null, error: memberError.message };
     }
     logActivity(userId, pool.id, 'pool_joined', { pool_name: pool.name }).catch(err => console.error('[joinPoolByCode] logActivity failed:', err));
-    return { data: pool, error: null };
+    // A committed join remains successful even if the follow-up refresh fails.
+    const { data: joined } = await getPool(pool.id);
+    return { data: joined ?? pool, error: null };
   } catch (err) {
     return { data: null, error: 'An unexpected error occurred' };
   }
@@ -270,14 +275,56 @@ export const removeMember = async (
   }
 };
 
+export type DrawPaymentMember = Database['public']['Functions']['get_draw_payment_members']['Returns'][number];
+export type MissedPayment = Database['public']['Functions']['record_missed_payment']['Args'];
+
+function missedPaymentError(code?: string, saving = false) {
+  if (code === 'P0001') return 'The amount for this drawing changed. Reopen the form and verify the payment again.';
+  if (code === '23505') return 'This member already has a pending or confirmed payment. Refresh the ledger.';
+  if (code === '42501') return 'Only the captain of an active pool can record a missed payment.';
+  if (code === '22023') return 'Check the draw, member, receipt time, payment method and verification details.';
+  return saving
+    ? 'Could not confirm whether the payment was saved. Refresh the ledger before retrying.'
+    : 'Could not load eligible members. Please try again.';
+}
+
+// The roster and amount due reflect this draw, including former members.
+export async function getDrawPaymentMembers(poolId: string, drawDate: string) {
+  try {
+    const { data, error } = await supabase.rpc('get_draw_payment_members', {
+      p_pool_id: poolId, p_draw_date: drawDate,
+    });
+    if (error || !data) return { data: null, error: missedPaymentError(error?.code) };
+    return { data, error: null };
+  } catch {
+    return { data: null, error: missedPaymentError() };
+  }
+}
+
+export async function recordMissedPayment(payment: MissedPayment) {
+  try {
+    const { data, error } = await supabase.rpc('record_missed_payment', payment);
+    if (error || (data !== 'confirmed' && data !== 'review_required')) {
+      return { data: null, error: missedPaymentError(error?.code, true) };
+    }
+    return { data, error: null };
+  } catch {
+    return { data: null, error: missedPaymentError(undefined, true) };
+  }
+}
+
 // Create a contribution record (pending captain confirmation)
 export const createContribution = async (
   poolId: string,
   userId: string,
   amount: number,
-  drawDate: string
+  drawDate: string,
+  game: Game
 ): Promise<{ data: Contribution | null; error: string | null }> => {
-  if (amount <= 0) {
+  if (drawDate !== getNextDrawDateKey(game)) {
+    return { data: null, error: 'Only the upcoming draw is open for contributions. Check the draw date.' };
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
     return { data: null, error: 'Contribution amount must be greater than zero' };
   }
   if (amount > 10000) {
@@ -298,14 +345,15 @@ export const createContribution = async (
       .select()
       .single();
 
-    if (error) {
-      return { data: null, error: error.message };
+    if (error || !data) {
+      if (error?.code === '23505') return { data: null, error: 'You already recorded a payment for this draw. Check the ledger.' };
+      return { data: null, error: 'Could not verify your submission. Check the draw cutoff and refresh the ledger before trying again.' };
     }
 
-    logActivity(userId, poolId, 'contribution_submitted', { amount }).catch(err => console.error('[createContribution] logActivity failed:', err));
+    logActivity(userId, poolId, 'contribution_submitted', { amount, draw_date: drawDate }).catch(err => console.error('[createContribution] logActivity failed:', err));
 
     // Fire-and-forget: notify the captain about pending contribution
-    notifyCaptainOfContribution(poolId, userId, amount).catch(err => console.error('[createContribution] captain notification failed:', err));
+    notifyCaptainOfContribution(poolId, userId, amount, drawDate).catch(err => console.error('[createContribution] captain notification failed:', err));
 
     return { data, error: null };
   } catch (err) {
@@ -314,7 +362,7 @@ export const createContribution = async (
 };
 
 // Fire-and-forget helper: notify pool captain of a pending contribution
-async function notifyCaptainOfContribution(poolId: string, memberId: string, amount: number) {
+async function notifyCaptainOfContribution(poolId: string, memberId: string, amount: number, drawDate: string) {
   const { data: pool } = await supabase
     .from('pools')
     .select('captain_id, name')
@@ -337,12 +385,13 @@ async function notifyCaptainOfContribution(poolId: string, memberId: string, amo
     userId: poolData.captain_id,
     type: 'payment',
     title: 'Contribution Pending',
-    message: `${memberName} submitted $${amount.toFixed(2)} for ${poolData.name}`,
-    data: { pool_id: poolId, contribution_user_id: memberId },
+    message: `${memberName} recorded $${amount.toFixed(2)} for ${poolData.name} on ${drawDate}. Review this payment in the ledger.`,
+    data: { pool_id: poolId, draw_date: drawDate, contribution_user_id: memberId },
   });
 }
 
-// Captain confirms a pending contribution
+// Confirmation attests to full payment before the cutoff. The database stamps
+// receipt and decision times separately, even for decisions made after the draw.
 export const confirmContribution = async (
   contributionId: string,
   captainId: string
@@ -353,9 +402,7 @@ export const confirmContribution = async (
       .update({
         status: 'confirmed',
         paid: true,
-        paid_at: new Date().toISOString(),
         confirmed_by: captainId,
-        confirmed_at: new Date().toISOString(),
       })
       .eq('id', contributionId)
       .eq('status', 'pending')
@@ -372,8 +419,8 @@ export const confirmContribution = async (
       userId: contrib.user_id,
       type: 'payment',
       title: 'Contribution Confirmed',
-      message: `Your $${contrib.amount.toFixed(2)} contribution has been confirmed!`,
-      data: { pool_id: contrib.pool_id, contribution_id: contrib.id },
+      message: `Your $${contrib.amount.toFixed(2)} payment for the ${contrib.draw_date} draw was confirmed.`,
+      data: { pool_id: contrib.pool_id, contribution_id: contrib.id, draw_date: contrib.draw_date },
     }).catch(err => console.error('[confirmContribution] notification failed:', err));
 
     logActivity(captainId, contrib.pool_id, 'contribution_confirmed', { amount: contrib.amount, member_id: contrib.user_id }).catch(err => console.error('[confirmContribution] logActivity failed:', err));
@@ -396,7 +443,6 @@ export const rejectContribution = async (
         status: 'rejected',
         paid: false,
         confirmed_by: captainId,
-        confirmed_at: new Date().toISOString(),
       })
       .eq('id', contributionId)
       .eq('status', 'pending')
@@ -413,8 +459,8 @@ export const rejectContribution = async (
       userId: contrib.user_id,
       type: 'payment',
       title: 'Contribution Not Confirmed',
-      message: `Your $${contrib.amount.toFixed(2)} contribution was not confirmed. Please contact your pool captain.`,
-      data: { pool_id: contrib.pool_id, contribution_id: contrib.id },
+      message: `Your $${contrib.amount.toFixed(2)} payment for the ${contrib.draw_date} draw was rejected. Please contact your captain.`,
+      data: { pool_id: contrib.pool_id, contribution_id: contrib.id, draw_date: contrib.draw_date },
     }).catch(err => console.error('[rejectContribution] notification failed:', err));
 
     logActivity(captainId, contrib.pool_id, 'contribution_rejected', { amount: contrib.amount, member_id: contrib.user_id }).catch(err => console.error('[rejectContribution] logActivity failed:', err));
@@ -460,7 +506,7 @@ export const getPoolByInviteCode = async (
   try {
     const { data: pool, error } = await supabase
       .from('pools')
-      .select('*, pool_members(id, user_id, role, users(id, display_name, avatar_url))')
+      .select('*, pool_members(id, pool_id, user_id, role, joined_at, users(id, display_name, avatar_url))')
       .eq('invite_code', inviteCode.toUpperCase())
       .eq('status', 'active')
       .single();
@@ -477,222 +523,67 @@ export const getPoolByInviteCode = async (
     return { data: null, error: 'An unexpected error occurred' };
   }
 };
-// Win checking — delegated to check-wins edge function (server-side)
+// Browser checks are previews. Only the check-wins function can mark a ticket
+// checked after it has recorded the win for the pool and its captain.
 export interface WinResult {
   ticketId: string;
   poolId: string;
   numbersMatched: number;
   bonusMatched: boolean;
   prizeTier: string | null;
-  prizeAmount: number;
+  prizeAmount: number | null;
 }
 
-// Prize amounts for display only — the actual win determination happens server-side
-const PRIZE_AMOUNTS: Record<string, Record<string, number>> = {
-  powerball: {
-    jackpot: 0, match_5: 1_000_000, match_4_bonus: 50_000, match_4: 100,
-    match_3_bonus: 100, match_3: 7, match_2_bonus: 7, match_1_bonus: 4, match_bonus: 4,
-  },
-  mega_millions: {
-    jackpot: 0, match_5: 1_000_000, match_4_bonus: 10_000, match_4: 500,
-    match_3_bonus: 200, match_3: 10, match_2_bonus: 10, match_1_bonus: 4, match_bonus: 2,
-  },
-};
+type PreviewPool = { id: string; game_type: string; status: string };
+type Preview = { wins: WinResult[]; checkedCount: number; pendingCount: number; error: string | null };
 
-// Map tier name to (numbersMatched, bonusMatched) for display
-const TIER_MATCH_INFO: Record<string, { numbers: number; bonus: boolean }> = {
-  jackpot: { numbers: 5, bonus: true },
-  match_5: { numbers: 5, bonus: false },
-  match_4_bonus: { numbers: 4, bonus: true },
-  match_4: { numbers: 4, bonus: false },
-  match_3_bonus: { numbers: 3, bonus: true },
-  match_3: { numbers: 3, bonus: false },
-  match_2_bonus: { numbers: 2, bonus: true },
-  match_1_bonus: { numbers: 1, bonus: true },
-  match_bonus: { numbers: 0, bonus: true },
-};
-
-function determinePrizeTier(mainMatches: number, bonusMatch: boolean): string | null {
-  if (mainMatches === 5 && bonusMatch) return 'jackpot';
-  if (mainMatches === 5) return 'match_5';
-  if (mainMatches === 4 && bonusMatch) return 'match_4_bonus';
-  if (mainMatches === 4) return 'match_4';
-  if (mainMatches === 3 && bonusMatch) return 'match_3_bonus';
-  if (mainMatches === 3) return 'match_3';
-  if (mainMatches === 2 && bonusMatch) return 'match_2_bonus';
-  if (mainMatches === 1 && bonusMatch) return 'match_1_bonus';
-  if (mainMatches === 0 && bonusMatch) return 'match_bonus';
-  return null;
-}
-
-export async function checkTicketsForDraw(
-  gameType: 'powerball' | 'mega_millions',
-  draw: LotteryDraw | null,
-  pools: { id: string; game_type: string; status: string }[]
-): Promise<{ wins: WinResult[]; checkedCount: number; error: string | null }> {
+async function previewTickets(game: Game, pools: PreviewPool[], latest?: LotteryDraw | null, oneDraw = false): Promise<Preview> {
+  const result: Preview = { wins: [], checkedCount: 0, pendingCount: 0, error: null };
   try {
-    console.log(`[checkTickets] Starting for ${gameType}`, { draw: draw?.draw_date, poolCount: pools.length });
-
-    if (!draw) {
-      console.log(`[checkTickets] No draw data for ${gameType}`);
-      return { wins: [], checkedCount: 0, error: 'No draw data available' };
+    if (oneDraw && !latest) return { ...result, error: 'No draw data available' };
+    const tickets: Ticket[] = [];
+    for (const pool of pools.filter(p => p.game_type === game && p.status === 'active')) {
+      const { data, error } = await getUncheckedTickets(pool.id);
+      if (error || !data) throw new Error('Ticket lookup failed');
+      tickets.push(...data.filter(t => !oneDraw || t.draw_date === latest?.draw_date));
     }
-
-    const matchingPools = pools.filter(p => p.game_type === gameType && p.status === 'active');
-    console.log(`[checkTickets] ${matchingPools.length} matching pools for ${gameType}:`, matchingPools.map(p => p.id));
-
-    if (matchingPools.length === 0) {
-      return { wins: [], checkedCount: 0, error: null };
+    if (!tickets.length) return result;
+    const draws = new Map<string, LotteryDraw>();
+    if (latest?.game_type === game) draws.set(latest.draw_date, latest);
+    if (!oneDraw) {
+      const dates = [...new Set(tickets.map(t => t.draw_date))];
+      const { getDrawsByDates } = await import('./lottery');
+      // A quarantined result takes precedence over an earlier cached preview.
+      for (const draw of await getDrawsByDates(game, dates)) draws.set(draw.draw_date, draw);
     }
-
-    const winningNumbers = draw.winning_numbers;
-    const winningBonus = draw.bonus_number;
-    const prizes = PRIZE_AMOUNTS[gameType] || {};
-    const jackpotAmount = draw.jackpot_amount ?? 0;
-    console.log(`[checkTickets] Draw ${draw.draw_date}: winning=${winningNumbers}, bonus=${winningBonus}`);
-
-    const allWins: WinResult[] = [];
-    let totalChecked = 0;
-
-    for (const pool of matchingPools) {
-      console.log(`[checkTickets] Fetching unchecked tickets for pool ${pool.id}...`);
-      const { data: tickets, error: ticketsError } = await getUncheckedTickets(pool.id);
-
-      if (ticketsError || !tickets) {
-        console.error(`[checkTickets] Error fetching tickets for pool ${pool.id}:`, ticketsError);
+    for (const ticket of tickets) {
+      const draw = draws.get(ticket.draw_date);
+      if (!draw || draw.needs_review || !isValidDraw(game, draw.draw_date, draw.winning_numbers, draw.bonus_number)
+        || !isValidDraw(game, ticket.draw_date, ticket.numbers, ticket.bonus_number)) {
+        result.pendingCount++;
         continue;
       }
-
-      console.log(`[checkTickets] Pool ${pool.id}: ${tickets.length} unchecked tickets, filtering for draw ${draw.draw_date}`);
-      const relevantTickets = tickets.filter(t => t.draw_date === draw.draw_date);
-      console.log(`[checkTickets] ${relevantTickets.length} tickets match draw date`);
-
-      for (const ticket of relevantTickets) {
-        totalChecked++;
-
-        const ticketNumbers = ticket.numbers as number[];
-        const ticketBonus = ticket.bonus_number as number;
-
-        const mainMatches = ticketNumbers.filter((n: number) => winningNumbers.includes(n)).length;
-        const bonusMatch = ticketBonus === winningBonus;
-        const prizeTier = determinePrizeTier(mainMatches, bonusMatch);
-        const isWinner = prizeTier !== null;
-
-        // Fire-and-forget — mark ticket as checked
-        markTicketChecked(ticket.id, isWinner).catch(err =>
-          console.error(`Failed to mark ticket ${ticket.id} as checked:`, err)
-        );
-
-        if (prizeTier) {
-          allWins.push({
-            ticketId: ticket.id,
-            poolId: pool.id,
-            numbersMatched: mainMatches,
-            bonusMatched: bonusMatch,
-            prizeTier,
-            prizeAmount: prizeTier === 'jackpot' ? jackpotAmount : (prizes[prizeTier] ?? 0),
-          });
-        }
-      }
-    }
-
-    console.log(`[checkTickets] Done for ${gameType}: ${totalChecked} checked, ${allWins.length} wins`);
-    return { wins: allWins, checkedCount: totalChecked, error: null };
-  } catch (err) {
-    console.error('[checkTickets] Error:', err);
-    return { wins: [], checkedCount: 0, error: 'Failed to check tickets' };
-  }
-}
-
-/**
- * Check ALL unchecked tickets across all pools for a game type, matching each
- * ticket to its corresponding draw by date. This catches tickets from ANY past
- * draw, not just the single latest one.
- *
- * @param latestDraw - Optional latest draw from the API (may not be in DB yet).
- *                     Included so tickets can still be checked if the cron
- *                     hasn't ingested the draw into Supabase yet.
- */
-export async function checkAllUncheckedTickets(
-  gameType: 'powerball' | 'mega_millions',
-  pools: { id: string; game_type: string; status: string }[],
-  latestDraw?: LotteryDraw | null
-): Promise<{ wins: WinResult[]; checkedCount: number; error: string | null }> {
-  try {
-    const matchingPools = pools.filter(p => p.game_type === gameType && p.status === 'active');
-    if (matchingPools.length === 0) {
-      return { wins: [], checkedCount: 0, error: null };
-    }
-
-    // 1. Gather all unchecked tickets across matching pools
-    const allTickets: { id: string; pool_id: string; draw_date: string; numbers: number[]; bonus_number: number }[] = [];
-    for (const pool of matchingPools) {
-      const { data: tickets, error: ticketsError } = await getUncheckedTickets(pool.id);
-      if (ticketsError || !tickets) continue;
-      allTickets.push(...tickets.map(t => ({
-        id: t.id,
-        pool_id: t.pool_id,
-        draw_date: t.draw_date,
-        numbers: t.numbers as number[],
-        bonus_number: t.bonus_number as number,
-      })));
-    }
-
-    if (allTickets.length === 0) {
-      return { wins: [], checkedCount: 0, error: null };
-    }
-
-    // 2. Fetch draw results for every unique draw date these tickets reference
-    const drawDates = [...new Set(allTickets.map(t => t.draw_date))];
-    const { getDrawsByDates } = await import('./lottery');
-    const draws = await getDrawsByDates(gameType, drawDates);
-
-    // Build lookup: draw_date -> draw
-    const drawMap = new Map<string, LotteryDraw>();
-    for (const draw of draws) {
-      drawMap.set(draw.draw_date, draw);
-    }
-
-    // Include the API-sourced latest draw if it's not already in the map
-    if (latestDraw && latestDraw.game_type === gameType && !drawMap.has(latestDraw.draw_date)) {
-      drawMap.set(latestDraw.draw_date, latestDraw);
-    }
-
-    // 3. Check each ticket against its matching draw
-    const prizes = PRIZE_AMOUNTS[gameType] || {};
-    const allWins: WinResult[] = [];
-    let totalChecked = 0;
-
-    for (const ticket of allTickets) {
-      const draw = drawMap.get(ticket.draw_date);
-      if (!draw) continue; // No results for this date yet — skip
-
-      totalChecked++;
-      const mainMatches = ticket.numbers.filter((n: number) => draw.winning_numbers.includes(n)).length;
-      const bonusMatch = ticket.bonus_number === draw.bonus_number;
-      const prizeTier = determinePrizeTier(mainMatches, bonusMatch);
-      const isWinner = prizeTier !== null;
-
-      markTicketChecked(ticket.id, isWinner).catch(err =>
-        console.error(`Failed to mark ticket ${ticket.id} as checked:`, err)
-      );
-
+      result.checkedCount++;
+      const numbersMatched = ticket.numbers.filter(n => draw.winning_numbers.includes(n)).length;
+      const bonusMatched = ticket.bonus_number === draw.bonus_number;
+      const prizeTier = determinePrizeTier(numbersMatched, bonusMatched);
       if (prizeTier) {
-        const jackpotAmount = draw.jackpot_amount ?? 0;
-        allWins.push({
-          ticketId: ticket.id,
-          poolId: ticket.pool_id,
-          numbersMatched: mainMatches,
-          bonusMatched: bonusMatch,
-          prizeTier,
-          prizeAmount: prizeTier === 'jackpot' ? jackpotAmount : (prizes[prizeTier] ?? 0),
+        result.wins.push({
+          ticketId: ticket.id, poolId: ticket.pool_id, numbersMatched, bonusMatched, prizeTier,
+          prizeAmount: calculatePrize(game, draw.draw_date, prizeTier, ticket.multiplier, draw.multiplier, ticket.jurisdiction),
         });
       }
     }
-
-    return { wins: allWins, checkedCount: totalChecked, error: null };
-  } catch (err) {
-    console.error('[checkAllUncheckedTickets] Error:', err);
-    return { wins: [], checkedCount: 0, error: 'Failed to check tickets' };
+    return result;
+  } catch {
+    return { wins: [], checkedCount: 0, pendingCount: 0, error: 'Could not check all tickets. Please try again.' };
   }
+}
+
+export function checkTicketsForDraw(game: Game, draw: LotteryDraw | null, pools: PreviewPool[]) {
+  return previewTickets(game, pools, draw, true);
+}
+
+export function checkAllUncheckedTickets(game: Game, pools: PreviewPool[], latestDraw?: LotteryDraw | null) {
+  return previewTickets(game, pools, latestDraw);
 }

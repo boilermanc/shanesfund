@@ -51,7 +51,8 @@ export const signUp = async (
     if (error) {
       return { user: null, error: { message: error.message, status: error.status } };
     }
-    if (data.user) {
+    // An email confirmation may be required before a session exists.
+    if (data.user && data.session) {
       // Wait a moment for the trigger to create the profile
       await new Promise(resolve => setTimeout(resolve, 500));
       // Try to fetch the profile
@@ -110,6 +111,10 @@ export const signOut = async (): Promise<{ error: AuthError | null }> => {
     const { error } = await supabase.auth.signOut();
     if (error) {
       return { error: { message: error.message } };
+    }
+    const { data, error: checkError } = await supabase.auth.getSession();
+    if (checkError || data.session) {
+      return { error: { message: 'Could not verify sign-out.' } };
     }
     return { error: null };
   } catch (err) {
@@ -222,23 +227,4 @@ export const resetPassword = async (email: string): Promise<{ error: AuthError |
   } catch (err) {
     return { error: { message: 'An unexpected error occurred' } };
   }
-};
-// Listen to auth state changes
-export const onAuthStateChange = (callback: (user: User | null) => void) => {
-  return supabase.auth.onAuthStateChange(async (event, session) => {
-    if (session?.user) {
-      const { data: profile } = await supabase
-        .from('users')
-        .select('*')
-        .eq('id', session.user.id)
-        .single();
-      if (profile) {
-        callback(profile);
-      } else {
-        callback(constructUserFromAuth(session.user));
-      }
-    } else {
-      callback(null);
-    }
-  });
 };

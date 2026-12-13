@@ -5,10 +5,50 @@ export type Json =
   | null
   | { [key: string]: Json | undefined }
   | Json[];
+type ForeignKey<Table extends string, Column extends string, Target extends string> = {
+  foreignKeyName: `${Table}_${Column}_fkey`;
+  columns: [Column];
+  referencedRelation: Target;
+  referencedColumns: ['id'];
+  isOneToOne: false;
+};
+
+export interface SplitReviewRecord {
+  id: string;
+  created_at: string;
+  status: 'pending' | 'approved' | 'manual_review' | 'superseded';
+  reason: 'no_reviewers' | 'dispute' | 'unverified' | 'changed' | null;
+  required_approvals: number;
+  approvals: number;
+  can_vote: boolean;
+  rows: {
+    user_id: string;
+    display_name: string;
+    added: boolean;
+    receipt?: { amount: number; received_at: string; recorded_at: string } | null;
+    original: number | null;
+    proposed: number | null;
+    paid: number | null;
+  }[];
+}
+
 export interface Database {
   public: {
     Tables: {
+      jackpot_estimates: {
+        Relationships: [];
+        Row: { game_type: 'powerball' | 'mega_millions'; amount: number; updated_at: string };
+        Insert: never;
+        Update: never;
+      };
+      winning_shares: {
+        Relationships: [ForeignKey<'winning_shares', 'winning_id', 'winnings'>, ForeignKey<'winning_shares', 'user_id', 'users'>];
+        Row: { winning_id: string; user_id: string; amount: number | null };
+        Insert: never;
+        Update: never;
+      };
       users: {
+        Relationships: [];
         Row: {
           id: string;
           email: string;
@@ -53,6 +93,7 @@ export interface Database {
         };
       };
       pools: {
+        Relationships: [ForeignKey<'pools', 'captain_id', 'users'>];
         Row: {
           id: string;
           name: string;
@@ -103,6 +144,7 @@ export interface Database {
         };
       };
       pool_members: {
+        Relationships: [ForeignKey<'pool_members', 'user_id', 'users'>, ForeignKey<'pool_members', 'pool_id', 'pools'>];
         Row: {
           id: string;
           pool_id: string;
@@ -126,12 +168,14 @@ export interface Database {
         };
       };
       tickets: {
+        Relationships: [ForeignKey<'tickets', 'pool_id', 'pools'>, ForeignKey<'tickets', 'entered_by', 'users'>];
         Row: {
           id: string;
           pool_id: string;
           game_type: 'powerball' | 'mega_millions';
           numbers: number[];
           bonus_number: number;
+          jurisdiction: 'CA' | 'fixed' | null;
           multiplier: number | null;
           draw_date: string;
           image_url: string | null;
@@ -148,6 +192,7 @@ export interface Database {
           game_type: 'powerball' | 'mega_millions';
           numbers: number[];
           bonus_number: number;
+          jurisdiction?: 'CA' | 'fixed' | null;
           multiplier?: number | null;
           draw_date: string;
           image_url?: string | null;
@@ -164,6 +209,7 @@ export interface Database {
           game_type?: 'powerball' | 'mega_millions';
           numbers?: number[];
           bonus_number?: number;
+          jurisdiction?: 'CA' | 'fixed' | null;
           multiplier?: number | null;
           draw_date?: string;
           image_url?: string | null;
@@ -176,6 +222,7 @@ export interface Database {
         };
       };
       contributions: {
+        Relationships: [ForeignKey<'contributions', 'pool_id', 'pools'>, ForeignKey<'contributions', 'user_id', 'users'>];
         Row: {
           id: string;
           pool_id: string;
@@ -186,6 +233,9 @@ export interface Database {
           paid_at: string | null;
           draw_date: string;
           status: 'pending' | 'confirmed' | 'rejected';
+          submitted_at: string | null;
+          amount_due: number | null;
+          missed_payment_status: 'confirmed' | 'review_required' | null;
           confirmed_by: string | null;
           confirmed_at: string | null;
           created_at: string;
@@ -220,7 +270,10 @@ export interface Database {
         };
       };
       winnings: {
+        Relationships: [ForeignKey<'winnings', 'ticket_id', 'tickets'>, ForeignKey<'winnings', 'pool_id', 'pools'>];
         Row: {
+          has_allocation: boolean;
+          split_status: 'legacy' | 'awaiting_confirmation' | 'no_eligible_payments' | 'allocated';
           id: string;
           ticket_id: string;
           pool_id: string;
@@ -264,6 +317,7 @@ export interface Database {
         };
       };
       friends: {
+        Relationships: [ForeignKey<'friends', 'user_id', 'users'>, ForeignKey<'friends', 'friend_id', 'users'>];
         Row: {
           id: string;
           user_id: string;
@@ -290,6 +344,7 @@ export interface Database {
         };
       };
       notifications: {
+        Relationships: [];
         Row: {
           id: string;
           user_id: string;
@@ -322,6 +377,7 @@ export interface Database {
         };
       };
       subscriptions: {
+        Relationships: [];
         Row: {
           id: string;
           user_id: string;
@@ -366,6 +422,7 @@ export interface Database {
         };
       };
       waitlist: {
+        Relationships: [];
         Row: {
           id: string;
           email: string;
@@ -389,7 +446,9 @@ export interface Database {
         };
       };
       lottery_draws: {
+        Relationships: [];
         Row: {
+          needs_review: boolean;
           id: string;
           game_type: 'powerball' | 'mega_millions';
           draw_date: string;
@@ -424,6 +483,7 @@ export interface Database {
         };
       };
       activity_log: {
+        Relationships: [ForeignKey<'activity_log', 'user_id', 'users'>, ForeignKey<'activity_log', 'pool_id', 'pools'>];
         Row: {
           id: string;
           user_id: string | null;
@@ -453,6 +513,7 @@ export interface Database {
         };
       };
       api_logs: {
+        Relationships: [ForeignKey<'api_logs', 'api_connection_id', 'api_connections'>];
         Row: {
           id: string;
           api_connection_id: string | null;
@@ -497,6 +558,7 @@ export interface Database {
         };
       };
       api_connections: {
+        Relationships: [];
         Row: {
           id: string;
           name: string;
@@ -541,6 +603,7 @@ export interface Database {
         };
       };
       admin_users: {
+        Relationships: [];
         Row: {
           id: string;
           email: string;
@@ -573,6 +636,7 @@ export interface Database {
         };
       };
       email_templates: {
+        Relationships: [];
         Row: {
           id: string;
           name: string;
@@ -608,6 +672,7 @@ export interface Database {
         };
       };
       email_logs: {
+        Relationships: [];
         Row: {
           id: string;
           template_id: string | null;
@@ -655,6 +720,7 @@ export interface Database {
         };
       };
       contact_messages: {
+        Relationships: [];
         Row: {
           id: string;
           name: string;
@@ -684,6 +750,7 @@ export interface Database {
         };
       };
       contact_submissions: {
+        Relationships: [];
         Row: {
           id: string;
           name: string;
@@ -710,6 +777,7 @@ export interface Database {
         };
       };
       config_settings: {
+        Relationships: [];
         Row: {
           id: string;
           category: string;
@@ -745,6 +813,7 @@ export interface Database {
         };
       };
       syndicates: {
+        Relationships: [ForeignKey<'syndicates', 'creator_id', 'users'>];
         Row: {
           id: string;
           name: string;
@@ -780,6 +849,7 @@ export interface Database {
         };
       };
       syndicate_members: {
+        Relationships: [ForeignKey<'syndicate_members', 'user_id', 'users'>, ForeignKey<'syndicate_members', 'syndicate_id', 'syndicates'>];
         Row: {
           id: string;
           syndicate_id: string;
@@ -803,7 +873,60 @@ export interface Database {
         };
       };
     };
+    Views: {
+      admin_dashboard_stats: {
+        Row: {
+          total_users: number; new_users_today: number; new_users_week: number; active_pools: number;
+          tickets_today: number; total_winning_tickets: number; total_winnings_amount: number;
+          waitlist_signups: number; api_calls_today: number; api_failures_today: number;
+        };
+        Relationships: [];
+      };
+      api_health_summary: {
+        Row: {
+          id: string; name: string; provider: string; is_active: boolean;
+          last_tested_at: string | null; last_test_success: boolean | null;
+          calls_24h: number; success_24h: number; avg_response_ms_24h: number | null;
+        };
+        Relationships: [];
+      };
+    };
     Functions: {
+      get_split_reviews: {
+        Args: { p_pool_id: string; p_draw_date: string };
+        Returns: SplitReviewRecord[];
+      };
+      vote_split_review: {
+        Args: { p_review_id: string; p_approve: boolean };
+        Returns: 'pending' | 'approved' | 'manual_review';
+      };
+      initialize_split_payouts: {
+        Args: { p_review_id: string; p_original_paid: boolean };
+        Returns: boolean;
+      };
+      record_split_payout: {
+        Args: { p_review_id: string; p_user_id: string; p_paid_amount: number; p_expected_paid: number | null };
+        Returns: boolean;
+      };
+      get_draw_payment_members: {
+        Args: { p_pool_id: string; p_draw_date: string };
+        Returns: { user_id: string; display_name: string | null; joined_at: string; amount_due: number }[];
+      };
+      record_missed_payment: {
+        Args: {
+          p_pool_id: string;
+          p_user_id: string;
+          p_draw_date: string;
+          p_paid_at: string;
+          p_method: string;
+          p_verification: string;
+          p_expected_amount: number;
+        };
+        Returns: 'confirmed' | 'review_required';
+      };
+      send_contribution_reminders: { Args: { p_pool_id: string; p_draw_date: string }; Returns: number };
+      get_inner_circle_wealth: { Args: Record<string, never>; Returns: number };
+      is_admin: { Args: Record<string, never>; Returns: boolean };
       get_notification_counts: {
         Args: Record<string, never>;
         Returns: { type: string; count: number }[];

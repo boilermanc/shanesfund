@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Bell, Trophy, Users, Shield, Zap, Info, Loader2 } from 'lucide-react';
+import { ArrowLeft, Heart, Trophy, Users, Shield, Zap, Info, Loader2 } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import {
   getNotificationPreferences,
@@ -14,10 +14,14 @@ interface NotificationSettingsProps {
   onClose: () => void;
 }
 
-const Toggle: React.FC<{ active: boolean; onToggle: () => void }> = ({ active, onToggle }) => (
+const Toggle: React.FC<{ label: string; active: boolean; onToggle: () => void }> = ({ label, active, onToggle }) => (
   <button
+    type="button"
+    role="switch"
+    aria-label={label}
+    aria-checked={active}
     onClick={(e) => { e.stopPropagation(); onToggle(); }}
-    className={`w-12 h-7 sm:w-14 sm:h-8 rounded-full p-1 transition-all duration-300 relative ${active ? 'bg-[#E29578]' : 'bg-[#EDF6F9] border border-[#FFDDD2]'}`}
+    className={`shrink-0 w-12 h-7 sm:w-14 sm:h-8 rounded-full p-1 transition-colors ${active ? 'bg-[#006D77]' : 'bg-[#EDF6F9] border border-[#83C5BE]'}`}
   >
     <motion.div
       animate={{ x: active ? 18 : 0 }}
@@ -41,10 +45,10 @@ const SettingItem: React.FC<{
       </div>
       <div className="min-w-0">
         <h4 className="text-xs sm:text-sm font-black text-[#006D77] tracking-tight">{title}</h4>
-        <p className="text-[9px] sm:text-[10px] font-bold text-[#83C5BE] uppercase tracking-widest mt-1 sm:mt-1.5 leading-tight">{desc}</p>
+        <p className="text-xs font-medium text-[#456567] mt-1 leading-relaxed">{desc}</p>
       </div>
     </div>
-    <Toggle active={active} onToggle={onToggle} />
+    <Toggle label={title} active={active} onToggle={onToggle} />
   </div>
 );
 
@@ -52,28 +56,38 @@ const NotificationSettings: React.FC<NotificationSettingsProps> = ({ onClose }) 
   const { user } = useStore();
   const [settings, setSettings] = useState<NotificationPreferences>(DEFAULT_PREFERENCES);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     if (!user?.id) return;
     const load = async () => {
       const { data } = await getNotificationPreferences(user.id);
-      if (data) setSettings(data);
+      if (data) {
+        setSettings(data);
+        setLoaded(true);
+      } else {
+        setProblem('Could not load your preferences. Close this panel and try again.');
+      }
       setLoading(false);
     };
     load();
   }, [user?.id]);
 
   const toggleSetting = async (key: keyof NotificationPreferences) => {
+    if (saving || !user?.id) return;
+    setSaving(true);
+    setProblem('');
     const previous = settings;
     const updated = { ...settings, [key]: !settings[key] };
     setSettings(updated); // optimistic
-    if (user?.id) {
-      const { error } = await updateNotificationPreferences(user.id, updated);
-      if (error) {
-        setSettings(previous); // revert on failure
-        console.error('Failed to save preferences:', error);
-      }
+    const { error } = await updateNotificationPreferences(user.id, updated);
+    if (error) {
+      setSettings(previous);
+      setProblem('Could not save that change. Please try again.');
     }
+    setSaving(false);
   };
 
   return (
@@ -93,6 +107,7 @@ const NotificationSettings: React.FC<NotificationSettingsProps> = ({ onClose }) 
       <header className="px-4 sm:px-6 pt-10 sm:pt-14 pb-4 sm:pb-6 flex items-center justify-between bg-white/40 backdrop-blur-md border-b border-[#FFDDD2]">
         <button
           onClick={onClose}
+          aria-label="Close notification settings"
           className="p-2 sm:p-2.5 rounded-xl sm:rounded-2xl glass border border-white text-[#006D77] hover:bg-white transition-colors"
         >
           <ArrowLeft size={20} />
@@ -121,22 +136,30 @@ const NotificationSettings: React.FC<NotificationSettingsProps> = ({ onClose }) 
           </div>
         </div>
 
+        {problem && <p role="alert" className="text-sm text-red-800">{problem}</p>}
         {loading ? (
           <div className="flex justify-center py-10">
             <Loader2 size={24} className="text-[#83C5BE] animate-spin" />
           </div>
-        ) : (
-          <>
+        ) : loaded && (
+          <fieldset disabled={saving} className="space-y-8 min-w-0">
             {/* Categories */}
             <div className="space-y-4 sm:space-y-6">
               <h3 className="text-[10px] sm:text-[11px] font-black text-[#83C5BE] uppercase tracking-[0.3em] sm:tracking-[0.4em] ml-3 sm:ml-4">Pool Pulse</h3>
               <div className="space-y-3 sm:space-y-4">
                 <SettingItem
                   icon={<Trophy size={18} />}
-                  title="Jackpot Results"
-                  desc="Get alerted the second we hit a winner."
+                  title="Win alerts"
+                  desc="See wins in the app and get a result email for pools you captain."
                   active={settings.jackpot}
                   onToggle={() => toggleSetting('jackpot')}
+                />
+                <SettingItem
+                  icon={<Heart size={18} />}
+                  title="Optional support link"
+                  desc="Include a link to leave a one-time tip in my captain win emails when available. This never affects my pool or winnings."
+                  active={settings.marketing}
+                  onToggle={() => toggleSetting('marketing')}
                 />
                 <SettingItem
                   icon={<Zap size={18} />}
@@ -167,7 +190,7 @@ const NotificationSettings: React.FC<NotificationSettingsProps> = ({ onClose }) 
                 />
               </div>
             </div>
-          </>
+          </fieldset>
         )}
 
         <div className="pb-8 sm:pb-10 text-center">

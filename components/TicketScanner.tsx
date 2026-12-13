@@ -1,3 +1,5 @@
+import TicketOptions from './TicketOptions';
+import { MULTIPLIERS, type Jurisdiction } from '../supabase/functions/_shared/gameRules.ts';
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Check, Camera, Zap, RefreshCw, Keyboard, Loader2, AlertCircle, ImagePlus, AlertTriangle, Lock, ArrowRight, ArrowLeft, Users, Sparkles, Plus } from 'lucide-react';
@@ -47,7 +49,11 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
   // Shared state
   const [selectedPoolId, setSelectedPoolId] = useState(pool?.id || initialPoolId || '');
   const [selectedGame, setSelectedGame] = useState<'powerball' | 'mega_millions'>(pool?.game_type || 'powerball');
-  const [drawDate, setDrawDate] = useState(new Date().toISOString().split('T')[0]);
+  const [drawDate, setDrawDate] = useState('');
+  const [jurisdiction, setJurisdiction] = useState<Jurisdiction>(null);
+  const [multipliers, setMultipliers] = useState<number[]>([]);
+  const captureVersion = useRef(0);
+  const cameraVersion = useRef(0);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -72,22 +78,29 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
 
   // Start/stop camera
   const startCamera = useCallback(async () => {
+    const request = ++cameraVersion.current;
     setCameraError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment' }
       });
+      if (request !== cameraVersion.current || !videoRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
       }
     } catch (err) {
-      console.error('Camera access failed', err);
+      if (request !== cameraVersion.current) return;
       setCameraError('Camera access denied. Please allow camera access or enter manually.');
     }
   }, []);
 
   const stopCamera = useCallback(() => {
+    cameraVersion.current++;
+    if (videoRef.current) videoRef.current.srcObject = null;
     streamRef.current?.getTracks().forEach(track => track.stop());
     streamRef.current = null;
   }, []);
@@ -105,6 +118,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
   // Cleanup validation timer on unmount
   useEffect(() => {
     return () => {
+      captureVersion.current++;
       if (validationTimerRef.current) clearTimeout(validationTimerRef.current);
     };
   }, []);
@@ -126,8 +140,8 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
 
   // Transition from review → pool picker
   const handleGoToPoolPicker = () => {
-    const numbers = editableNumbers.map(n => parseInt(n)).filter(n => !isNaN(n));
-    const bonusNumber = parseInt(editableBonus);
+    const numbers = editableNumbers.map(n => Number(n)).filter(n => !isNaN(n));
+    const bonusNumber = Number(editableBonus);
 
     if (numbers.length !== 5 || !bonusNumber || isNaN(bonusNumber)) {
       setError('Please enter all 6 numbers');
@@ -141,6 +155,8 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
       return;
     }
 
+    const date = validateDrawDate(selectedGame, drawDate);
+    if (!date.valid) return showValidationBanner(date.error!);
     setScanPhase('pool-picker');
     fetchMatchingPools(selectedGame);
   };
@@ -173,6 +189,12 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
   // Apply Gemini results to the form
   const applyGeminiResults = (result: { plays?: Array<{ gameType: string; numbers: number[]; bonusNumber: number; multiplier?: number | null; drawDate?: string | null }> }) => {
     if (result.plays && result.plays.length > 0) {
+      if (new Set(result.plays.map(p => p.gameType).filter(Boolean)).size > 1 ||
+          new Set(result.plays.map(p => p.drawDate).filter(Boolean)).size > 1 ||
+          result.plays.some(p => !Array.isArray(p.numbers) || p.numbers.length !== 5 || p.bonusNumber == null)) {
+        setError('Scan one game and draw at a time. Retake this photo or enter the plays manually.');
+        return;
+      }
       const plays: ScanPlay[] = result.plays.map(p => ({
         numbers: p.numbers,
         bonusNumber: p.bonusNumber,
@@ -180,11 +202,17 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
         gameType: (p.gameType === 'powerball' || p.gameType === 'mega_millions') ? p.gameType : null,
         raw: JSON.stringify(p),
       }));
+      const game = plays[0].gameType || pool?.game_type || 'powerball';
+      setMultipliers(plays.map(p => game === 'powerball' ? (p.multiplier ? 1 : 0)
+        : p.multiplier && MULTIPLIERS.includes(p.multiplier) ? p.multiplier : 0));
       setParsedPlays(plays);
       setSelectedPlayIndex(0);
       const play = plays[0];
       setEditableNumbers(play.numbers.map(n => n.toString()));
       setEditableBonus(play.bonusNumber.toString());
+      if (pool && play.gameType && pool.game_type !== play.gameType) {
+        setError('This ticket is for a different game. Check the pool or retake the photo.');
+      }
       if (play.gameType) setSelectedGame(play.gameType);
       // Use draw date from ticket if available
       const firstDrawDate = result.plays[0].drawDate;
@@ -200,12 +228,32 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
     }
   };
 
+  // Every photo owns its edits and asynchronous callbacks, even when retaking
+  // a slip with the same number of plays.
+  const resetSlip = () => {
+    setEditedPlays(new Map());
+    setSelectedPlayIndex(0);
+    setDrawDate('');
+    setJurisdiction(null);
+    setMultipliers([]);
+    setSelectedGame(pool?.game_type || 'powerball');
+    setSelectedPoolId(pool?.id || initialPoolId || '');
+    setCapturedImageUrl(null);
+    setCapturedBlob(null);
+    setParsedPlays([]);
+    setEditableNumbers(['', '', '', '', '']);
+    setEditableBonus('');
+    setValidationError(null);
+    setError(null);
+    return ++captureVersion.current;
+  };
+
   // Capture & scan with Gemini
   const handleCapture = async () => {
     if (!videoRef.current) return;
 
+    const version = resetSlip();
     setScanPhase('processing');
-    setError(null);
 
     try {
       // 1. Capture raw frame for display + upload
@@ -215,7 +263,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
 
       // Save blob for upload
       rawCanvas.toBlob((blob) => {
-        if (blob) setCapturedBlob(blob);
+        if (blob && version === captureVersion.current) setCapturedBlob(blob);
       }, 'image/jpeg', 0.85);
 
       // Stop camera to save battery
@@ -224,7 +272,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
       // 2. Send full image to Gemini (no cropping needed — AI understands context)
       const base64 = dataUrl.split(',')[1];
       const result = await scanWithGemini(base64);
-      console.log('Scan result:', result);
+      if (version !== captureVersion.current) return;
 
       // Edge function returns { error, plays: [] } on parse failure (status 200)
       if (result.error && (!result.plays || result.plays.length === 0)) {
@@ -239,7 +287,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
       applyGeminiResults(result);
       setScanPhase('review');
     } catch (err) {
-      console.error('Scan failed:', err);
+      if (version !== captureVersion.current) return;
       setError("Couldn't read ticket. Try again with better lighting or enter numbers manually.");
       setScanPhase('review');
     }
@@ -247,12 +295,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
 
   // Retake — reset scan state and restart camera
   const handleRetake = () => {
-    setCapturedImageUrl(null);
-    setCapturedBlob(null);
-    setParsedPlays([]);
-    setEditableNumbers(['', '', '', '', '']);
-    setEditableBonus('');
-    setError(null);
+    resetSlip();
     setScanPhase('preview');
   };
 
@@ -264,8 +307,8 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
     // Reset input so the same file can be re-selected
     e.target.value = '';
 
+    const version = resetSlip();
     setScanPhase('processing');
-    setError(null);
     stopCamera();
 
     try {
@@ -277,7 +320,8 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
         img.onload = () => resolve();
         img.onerror = () => reject(new Error('Failed to load image'));
         img.src = objectUrl;
-      });
+      }).finally(() => URL.revokeObjectURL(objectUrl));
+      if (version !== captureVersion.current) return;
 
       // Capture raw frame for display
       const rawCanvas = captureFrameFromImage(img);
@@ -286,19 +330,17 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
 
       // Save blob for upload
       rawCanvas.toBlob((blob) => {
-        if (blob) setCapturedBlob(blob);
+        if (blob && version === captureVersion.current) setCapturedBlob(blob);
       }, 'image/jpeg', 0.85);
-
-      URL.revokeObjectURL(objectUrl);
 
       // Send to Gemini
       const base64 = dataUrl.split(',')[1];
       const result = await scanWithGemini(base64);
-
+      if (version !== captureVersion.current) return;
       applyGeminiResults(result);
       setScanPhase('review');
     } catch (err) {
-      console.error('Image scan failed:', err);
+      if (version !== captureVersion.current) return;
       setError(err instanceof Error ? err.message : 'Failed to process image. Try again or enter manually.');
       setScanPhase('review');
     }
@@ -322,7 +364,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
       setEditableNumbers(play.numbers.map(n => n.toString()));
       setEditableBonus(play.bonusNumber.toString());
     }
-    if (parsedPlays[index].gameType) setSelectedGame(parsedPlays[index].gameType!);
+
   };
 
   // Save ticket (called from pool picker step or manual entry)
@@ -336,8 +378,8 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
       return;
     }
 
-    const numbers = editableNumbers.map(n => parseInt(n)).filter(n => !isNaN(n));
-    const bonusNumber = parseInt(editableBonus);
+    const numbers = editableNumbers.map(n => Number(n)).filter(n => !isNaN(n));
+    const bonusNumber = Number(editableBonus);
 
     if (numbers.length !== 5 || !bonusNumber || isNaN(bonusNumber)) {
       showValidationBanner('Please enter all 6 numbers');
@@ -376,8 +418,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
     setError(null);
     setValidationError(null);
 
-    const currentPlay = parsedPlays[selectedPlayIndex];
-    const multiplier = currentPlay?.multiplier ?? null;
+    const multiplier = multipliers[selectedPlayIndex] || null;
 
     const { data: ticket, error: saveError } = await addTicket({
       pool_id: selectedPoolId,
@@ -385,6 +426,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
       numbers,
       bonus_number: bonusNumber,
       multiplier,
+      jurisdiction,
       draw_date: drawDate,
       entered_by: user.id,
       entry_method: 'scan',
@@ -443,13 +485,15 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
     // Build plays array from edits (falling back to parsed values)
     const plays = parsedPlays.map((p, i) => {
       const edited = allEdited.get(i);
+      const multiplier = multipliers[i] || null;
       if (edited) {
         return {
-          numbers: edited.numbers.map(n => parseInt(n)).filter(n => !isNaN(n)),
-          bonus_number: parseInt(edited.bonus),
+          multiplier,
+          numbers: edited.numbers.map(n => Number(n)).filter(n => !isNaN(n)),
+          bonus_number: Number(edited.bonus),
         };
       }
-      return { numbers: p.numbers, bonus_number: p.bonusNumber };
+      return { numbers: p.numbers, bonus_number: p.bonusNumber, multiplier };
     });
 
     // Quick validation that all plays have full numbers
@@ -464,14 +508,11 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
     setError(null);
     setValidationError(null);
 
-    // Use multiplier from first play (shared across physical slip)
-    const multiplier = parsedPlays[0]?.multiplier ?? null;
-
     const { data: tickets, error: saveError } = await addTicketBatch({
       pool_id: selectedPoolId,
       game_type: selectedGame,
       draw_date: drawDate,
-      multiplier,
+      jurisdiction,
       entered_by: user.id,
       entry_method: 'scan',
       plays,
@@ -528,6 +569,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 1.05 }}
+      role="dialog" aria-modal="true" aria-label="Scan ticket"
       className="fixed inset-0 z-[600] bg-black flex flex-col"
     >
       {/* Camera / Captured Image Layer */}
@@ -606,6 +648,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
       <div className="absolute left-0 right-0 px-4 sm:px-8 flex justify-between items-center z-[410]" style={{ top: 'max(2.5rem, env(safe-area-inset-top, 2.5rem))' }}>
         <motion.button
           whileTap={{ scale: 0.9 }}
+          aria-label="Close ticket scanner"
           onClick={onClose}
           className="p-3 sm:p-3.5 rounded-xl sm:rounded-2xl bg-white text-[#006D77] shadow-xl border border-[#FFDDD2]"
         >
@@ -683,6 +726,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
           </motion.button>
           <motion.button
             whileTap={{ scale: 0.85 }}
+            aria-label="Photograph ticket"
             onClick={handleCapture}
             className="w-18 h-18 sm:w-20 sm:h-20 rounded-full bg-white/20 backdrop-blur-md border-4 border-white flex items-center justify-center shadow-2xl"
           >
@@ -765,10 +809,11 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
 
             {/* Play selector tabs (if multiple plays) */}
             {parsedPlays.length > 1 && (
-              <div className="flex gap-2 mb-4">
+              <div className="flex flex-wrap gap-2 mb-4">
                 {parsedPlays.map((_, i) => (
                   <button
                     key={i}
+                    aria-pressed={i === selectedPlayIndex}
                     onClick={() => handleSelectPlay(i)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${
                       selectedPlayIndex === i
@@ -796,7 +841,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
             )}
 
             {/* Game type toggle + draw date */}
-            <div className="flex items-center gap-2 mb-4">
+            <div className="flex flex-wrap items-center gap-2 mb-4">
               {pool ? (
                 // Locked to pool's game type
                 <span
@@ -813,7 +858,11 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
               ) : (
                 // Tappable toggle between PB / MM
                 <button
-                  onClick={() => setSelectedGame(g => g === 'powerball' ? 'mega_millions' : 'powerball')}
+                  onClick={() => {
+                    setSelectedGame(g => g === 'powerball' ? 'mega_millions' : 'powerball');
+                    setMultipliers([]);
+                    setDrawDate('');
+                  }}
                   className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-white transition-colors ${
                     selectedGame === 'powerball' ? 'bg-[#E29578]' : 'bg-[#006D77]'
                   }`}
@@ -827,7 +876,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
               )}
               <div className="flex items-center gap-2">
                 <input
-                  type="date"
+                  type="date" aria-label="Draw date" required
                   value={drawDate}
                   onChange={(e) => setDrawDate(e.target.value)}
                   className="p-1.5 sm:p-2 rounded-lg bg-[#EDF6F9] border border-[#FFDDD2] font-bold text-[10px] sm:text-xs text-[#006D77]"
@@ -854,6 +903,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
                   <input
                     type="number"
                     min="1"
+                    aria-label={`Number ${i + 1}`}
                     max={selectedGame === 'powerball' ? 69 : 70}
                     value={num}
                     onChange={(e) => {
@@ -876,7 +926,8 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
                 <input
                   type="number"
                   min="1"
-                  max={selectedGame === 'powerball' ? 26 : 25}
+                  aria-label="Bonus number"
+                  max={selectedGame === 'powerball' ? 26 : 24}
                   value={editableBonus}
                   onChange={(e) => setEditableBonus(e.target.value)}
                   className="w-full h-full bg-transparent text-center font-black text-white text-sm sm:text-base outline-none relative z-10 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
@@ -886,9 +937,17 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
             </div>
             <div className="mb-6">
               <p className="text-[10px] text-center text-[#83C5BE] font-bold">
-                {selectedGame === 'powerball' ? 'Powerball' : 'Mega Ball'} (1-{selectedGame === 'powerball' ? '26' : '25'})
+                {selectedGame === 'powerball' ? 'Powerball' : 'Mega Ball'} (1-{selectedGame === 'powerball' ? '26' : '24'})
               </p>
             </div>
+
+            <TicketOptions game={selectedGame} jurisdiction={jurisdiction} onLocation={setJurisdiction}
+              multiplier={multipliers[selectedPlayIndex] || 0}
+              onMultiplier={value => setMultipliers(previous => {
+                const next = [...previous];
+                next[selectedPlayIndex] = value;
+                return next;
+              })} />
 
             {/* Error */}
             {error && (
@@ -946,7 +1005,7 @@ const TicketScanner: React.FC<TicketScannerProps> = ({ onClose, poolId: initialP
               )}
               <div className="flex gap-3">
                 <button
-                  onClick={handleRetake}
+                  onClick={handleRetake} disabled={isSaving || saveSuccess}
                   className="flex-1 py-3 sm:py-4 rounded-[1.5rem] sm:rounded-[2rem] bg-[#FFDDD2] text-[#006D77] font-black text-xs sm:text-sm uppercase tracking-widest flex items-center justify-center gap-2"
                 >
                   <RefreshCw size={16} />

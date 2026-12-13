@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Trophy, Frown, ChevronRight } from 'lucide-react';
+import { X, Trophy, ChevronRight } from 'lucide-react';
+import { splitNote } from '../utils/shares';
+import { useStore } from '../store/useStore';
+import { getDrawInstant } from '../utils/drawSchedule';
 import { getLatestDraws, formatDrawDate, LotteryDraw } from '../services/lottery';
 import { getTicketsByDrawDate } from '../services/tickets';
 import { checkTicketsForDraw, WinResult } from '../services/pools';
@@ -15,6 +18,7 @@ interface DrawResultsBannerProps {
 }
 
 interface DrawResult {
+  dismissalKey: string;
   draw: LotteryDraw;
   pool: PoolWithMembers;
   tickets: Ticket[];
@@ -27,24 +31,16 @@ const GAME_NAMES: Record<string, string> = {
   mega_millions: 'Mega Millions',
 };
 
-function isDismissed(drawDate: string, gameType: string): boolean {
+function isDismissed(key: string): boolean {
   try {
-    return localStorage.getItem(`dismissed-draw-${gameType}-${drawDate}`) === '1';
+    return localStorage.getItem(key) === '1';
   } catch {
     return false;
   }
 }
 
-function dismiss(drawDate: string, gameType: string) {
-  try {
-    localStorage.setItem(`dismissed-draw-${gameType}-${drawDate}`, '1');
-  } catch {
-    // localStorage unavailable
-  }
-}
-
-function isRecent(drawDate: string): boolean {
-  const drawTime = new Date(drawDate + 'T23:59:00').getTime();
+function isRecent(draw: LotteryDraw): boolean {
+  const drawTime = getDrawInstant(draw.game_type, draw.draw_date).getTime();
   const now = Date.now();
   const hoursAgo = (now - drawTime) / (1000 * 60 * 60);
   // Show banner if draw was within last 36 hours
@@ -52,12 +48,14 @@ function isRecent(drawDate: string): boolean {
 }
 
 const DrawResultsBanner: React.FC<DrawResultsBannerProps> = ({ pools, onPoolClick }) => {
+  const userId = useStore(state => state.user?.id);
   const [results, setResults] = useState<DrawResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [dismissedKeys, setDismissedKeys] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
+    setResults([]);
 
     async function fetchResults() {
       setLoading(true);
@@ -70,8 +68,7 @@ const DrawResultsBanner: React.FC<DrawResultsBannerProps> = ({ pools, onPoolClic
         const drawResults: DrawResult[] = [];
 
         for (const draw of draws) {
-          if (!isRecent(draw.draw_date)) continue;
-          if (isDismissed(draw.draw_date, draw.game_type)) continue;
+          if (!isRecent(draw)) continue;
 
           // Find user pools matching this game type
           const matchingPools = pools.filter(
@@ -80,6 +77,7 @@ const DrawResultsBanner: React.FC<DrawResultsBannerProps> = ({ pools, onPoolClic
           if (matchingPools.length === 0) continue;
 
           for (const pool of matchingPools) {
+            if (cancelled) return;
             // Get tickets for this pool + draw date
             const { data: tickets } = await getTicketsByDrawDate(pool.id, draw.draw_date);
             if (!tickets || tickets.length === 0) continue;
@@ -90,21 +88,30 @@ const DrawResultsBanner: React.FC<DrawResultsBannerProps> = ({ pools, onPoolClic
 
             if (allChecked) {
               // Tickets already checked by cron — query winnings table
-              const { data: winData } = await supabase
+              const { data: winData, error: winError } = await supabase
                 .from('winnings')
                 .select('*')
                 .eq('pool_id', pool.id)
                 .eq('draw_date', draw.draw_date);
-              wins = (winData as Winning[]) || [];
+              if (winError) {
+                console.error('[DrawResultsBanner] Failed to load wins:', winError.message);
+                continue;
+              }
+              wins = winData ?? [];
+              if (!wins.length && tickets.some(ticket => ticket.is_winner)) continue;
             } else {
-              // Cron hasn't run yet — check client-side as fallback
+              // Skip incomplete previews if the server is processing this draw.
               const result = await checkTicketsForDraw(draw.game_type, draw, [pool]);
+              if (result.error || result.checkedCount !== tickets.length) continue;
               clientWins = result.wins;
             }
 
             if (cancelled) return;
 
-            drawResults.push({ draw, pool, tickets, wins, clientWins });
+            // A resolved split should reappear even if the earlier hold was dismissed.
+            const stage = !allChecked ? 'preview' : wins.some(win => splitNote(win)) ? 'held' : 'result';
+            const dismissalKey = `dismissed-draw:${userId}:${pool.id}:${draw.game_type}:${draw.draw_date}:${stage}`;
+            if (!isDismissed(dismissalKey)) drawResults.push({ dismissalKey, draw, pool, tickets, wins, clientWins });
           }
         }
 
@@ -118,7 +125,7 @@ const DrawResultsBanner: React.FC<DrawResultsBannerProps> = ({ pools, onPoolClic
       }
     }
 
-    if (pools.length > 0) {
+    if (userId && pools.length > 0) {
       fetchResults();
     } else {
       setLoading(false);
@@ -127,16 +134,20 @@ const DrawResultsBanner: React.FC<DrawResultsBannerProps> = ({ pools, onPoolClic
     return () => {
       cancelled = true;
     };
-  }, [pools]);
+  }, [pools, userId]);
 
-  const handleDismiss = (drawDate: string, gameType: string) => {
-    dismiss(drawDate, gameType);
-    setDismissedKeys((prev) => new Set([...prev, `${gameType}-${drawDate}`]));
+  const handleDismiss = (key: string) => {
+    try {
+      localStorage.setItem(key, '1');
+    } catch {
+      // Dismiss for this visit even when storage is unavailable.
+    }
+    setDismissedKeys(prev => new Set([...prev, key]));
   };
 
   // Filter out dismissed results
   const visibleResults = results.filter(
-    (r) => !dismissedKeys.has(`${r.draw.game_type}-${r.draw.draw_date}`)
+    (r) => !dismissedKeys.has(r.dismissalKey)
   );
 
   if (loading) {
@@ -173,10 +184,10 @@ const DrawResultsBanner: React.FC<DrawResultsBannerProps> = ({ pools, onPoolClic
             bonus_matched: cw.bonusMatched,
           }))];
           const hasWin = allWins.length > 0;
-          const totalPrize = allWins.reduce(
-            (sum, w) => sum + (('prize_amount' in w ? w.prize_amount : 0) || 0),
-            0
-          );
+          const note = wins.map(win => splitNote(win)).find(Boolean);
+          const totalPrize = allWins.every(w => Number(w.prize_amount) > 0)
+            ? allWins.reduce((sum, win) => sum + Number(win.prize_amount), 0)
+            : null;
 
           return (
             <motion.div
@@ -199,10 +210,10 @@ const DrawResultsBanner: React.FC<DrawResultsBannerProps> = ({ pools, onPoolClic
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleDismiss(draw.draw_date, draw.game_type);
+                  handleDismiss(result.dismissalKey);
                 }}
                 className="absolute top-4 right-4 p-1.5 rounded-xl hover:bg-black/5 transition-colors z-10"
-                aria-label="Dismiss"
+                aria-label={`Dismiss ${pool.name} draw result`}
               >
                 <X size={16} className="text-[#83C5BE]" />
               </button>
@@ -231,17 +242,23 @@ const DrawResultsBanner: React.FC<DrawResultsBannerProps> = ({ pools, onPoolClic
 
               {/* Result message */}
               <div className="text-center mb-4 sm:mb-5">
+                {result.tickets.some(t => !t.checked) && (
+                  <p className="text-xs font-bold text-[#006D77] mb-2">Preview · Automatic check pending</p>
+                )}
                 {hasWin ? (
                   <>
                     <div className="flex items-center justify-center gap-2 mb-1">
                       <Trophy size={20} className="text-[#E29578]" />
-                      <p className="text-lg sm:text-xl font-black text-[#006D77]">Winner!</p>
+                      <p className="text-lg sm:text-xl font-black text-[#006D77]">{clientWins.length ? 'Possible pool win' : 'Your pool won!'}</p>
                     </div>
-                    {totalPrize > 0 && (
+                    {totalPrize === null ? (
+                      <p className="text-sm font-bold text-[#006D77]">Prize amount pending</p>
+                    ) : (
                       <p className="text-2xl sm:text-3xl font-black text-[#E29578] tracking-tight">
                         ${totalPrize.toLocaleString()}
                       </p>
                     )}
+                    {note && <p className="mt-2 text-sm font-medium text-[#006D77]">{note}</p>}
                     <p className="text-[9px] sm:text-[10px] font-bold text-[#83C5BE] mt-1">
                       {allWins.length} winning ticket{allWins.length !== 1 ? 's' : ''}
                     </p>
